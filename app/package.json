@@ -1,0 +1,27 @@
+{
+  "name": "rsswiki",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "NODE_ENV=development node --env-file-if-exists=.env --watch --import remix/node-tsx server.ts",
+    "hmr": "NODE_ENV=development node --env-file-if-exists=.env hmr.ts",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env --import remix/node-tsx server.ts",
+    "test": "RSSWIKI_DB=\":memory:\" NODE_ENV=test node --import remix/node-tsx run-tests.ts \"app/**/*.test.ts\"",
+    "build:site": "node --import remix/node-tsx app/scripts/build-site.ts",
+    "typecheck": "tsc --noEmit",
+    "mcp": "node --env-file-if-exists=.env --import remix/node-tsx app/mcp/server.ts"
+  },
+  "engines": {
+    "node": ">=24.3.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "esbuild": "^0.27.7",
+    "remix": "^3.0.0-rc.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.5.0",
+    "typescript": "^7.0.2"
+  }
+}

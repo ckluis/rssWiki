@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rssWiki</title>
+<meta name="description" content="rssWiki reads the feeds you follow and builds a wiki of the people, places and things they keep mentioning. It runs on your computer and needs no API key.">
+<meta name="claude:search" content="Project page for rssWiki, open-source software that turns RSS feeds into a personal wiki. A visitor steps through seven sample articles, or pastes their own text, and watches names become topics in a live demo. Deep green first screen, white sections below, with setup steps, agent tools and limits.">
+<meta property="og:title" content="rssWiki">
+<meta property="og:description" content="Turn the feeds you follow into a wiki.">
+<meta property="og:image" content="https://ckluis.github.io/rssWiki/topic.webp">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2300463c'/%3E%3Cpath d='M8 8h16M8 16h16M8 24h9' stroke='%23e6f5c8' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--deep:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--bg:light-dark(#fff,#0c1513);--ink:light-dark(#10201c,#e9f1ee);--soft:light-dark(#4c5f59,#a5b8b1);--line:light-dark(#d3deda,#28403a);--field:light-dark(#eef6e2,#122a24);--paper:light-dark(#fff,#10201c);--mark:light-dark(#dcefb6,#2c5a43);--hot:light-dark(#ffc4b9,#8a3527);--head:"Inter Tight",Inter,system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(40px,5vw,76px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:auto}
+h1,h2,h3,p,ol,ul,figure,dl,dd{margin:0;padding:0}
+h1,h2,h3{font-family:var(--head);font-weight:700;letter-spacing:-.02em;text-wrap:balance}
+h1{font-size:clamp(36px,5vw,52px);line-height:1.05}
+h2{font-size:clamp(28px,3.6vw,38px);line-height:1.1}
+h3{font-size:19px;line-height:1.3;letter-spacing:-.01em}
+p{max-width:66ch;text-wrap:pretty}
+.lead{font-size:18px;color:var(--soft);margin-top:14px}
+a{color:inherit;text-underline-offset:3px}
+button,textarea{font:inherit;color:inherit}
+button,.go{cursor:pointer;min-height:44px}
+:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+pre{margin:0;overflow-x:auto;background:var(--deep);color:#fff;border-radius:10px;padding:18px 20px;font:14px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+
+.top{background:var(--deep);color:#fff;padding-top:0}
+nav{display:flex;flex-wrap:wrap;gap:0 24px;align-items:center;padding-block:14px clamp(20px,3vw,40px)}
+nav b{font:700 21px var(--head);margin-right:auto}
+nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
+nav a:hover{text-decoration:underline}
+.intro{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px 48px;align-items:end;margin-bottom:clamp(20px,2.6vw,32px)}
+.intro p{font-size:18px;color:#d5e6df}
+.go{display:inline-flex;align-items:center;margin-top:16px;padding:0 20px;border-radius:8px;background:var(--lime);color:#00352d;font-weight:600;text-decoration:none}
+
+.demo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);background:var(--paper);color:var(--ink);border-radius:14px;overflow:hidden}
+.read,.wiki{padding:clamp(18px,2.2vw,28px)}
+.wiki{background:var(--field);display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:8px;margin-bottom:14px;color:var(--soft);font-size:14px}
+.bar span{margin-right:auto}
+.bar button{white-space:nowrap;flex:none;background:none;border:1px solid var(--line);border-radius:8px;padding:0 14px;color:var(--ink)}
+.bar button:hover{border-color:currentColor}
+#title{font-size:22px;margin-bottom:10px}
+#body p+p{margin-top:10px}
+mark{background:var(--mark);color:inherit;border-radius:3px;padding:1px 3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+mark.hot{background:var(--hot)}
+textarea{display:block;width:100%;min-height:210px;margin-bottom:14px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);resize:vertical;line-height:1.55}
+[hidden]{display:none!important}
+.wiki h3{margin-bottom:4px}
+.wiki .say{font-size:14px;color:var(--soft);margin-bottom:12px}
+#topics{list-style:none}
+#topics button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:0 10px;margin-inline:-10px;width:calc(100% + 20px);border:0;border-radius:8px;background:none;text-align:left;font-weight:500}
+#topics button:hover,#topics button[aria-pressed=true]{background:light-dark(#dcebc6,#1c4036)}
+.dots{display:flex;gap:4px}
+.dots i{width:16px;height:16px;border-radius:4px;border:1.5px solid light-dark(#a9bf9b,#44695d)}
+.dots i.on{background:light-dark(#00463c,#a9d9b4);border-color:transparent}
+.dots i.now{outline:2px solid var(--coral);outline-offset:1px}
+#lone{font-size:14px;color:var(--soft);margin-top:10px}
+#says{margin-top:auto;padding-top:20px}
+#says ul{list-style:none;margin-top:6px;font-size:15px}
+#says li{padding-block:8px;border-top:1px solid var(--line)}
+.note{margin-top:14px;font-size:14px;color:#bcd3ca;max-width:none}
+
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:32px 56px;align-items:center}
+.shot img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line)}
+figcaption{font-size:14px;color:var(--soft);margin-top:10px}
+.points{list-style:none;margin-top:24px}
+.points li{padding-block:14px;border-top:1px solid var(--line)}
+.points b{display:block;font-weight:600}
+.points span{color:var(--soft)}
+.tint{background:var(--field)}
+.steps{list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;margin-top:32px}
+.steps li{border-top:4px solid light-dark(#00463c,#a9d9b4);padding-top:16px}
+.steps p{margin-top:6px;color:var(--soft)}
+.steps b{color:var(--ink);font-weight:600}
+.half{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 56px;align-items:start}
+.half pre{margin-top:18px}
+.half .lead{font-size:16px}
+.tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px;margin-top:28px}
+.tools div{display:grid;grid-template-columns:148px minmax(0,1fr);gap:14px;padding-block:11px;border-top:1px solid var(--line)}
+.tools dt{font:500 14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+.tools dd{color:var(--soft)}
+footer{background:var(--deep);color:#fff}
+footer .in{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center}
+footer b{font:700 21px var(--head);margin-right:auto}
+footer a{display:inline-flex;align-items:center;min-height:44px}
+footer.band{padding-block:24px}
+@media(max-width:860px){.intro,.demo,.two,.half,.tools{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}#says{margin-top:0}}
+@media(max-width:480px){.steps{grid-template-columns:minmax(0,1fr)}nav{gap:0 18px}nav b{flex:1 0 100%}.dots{gap:3px}.dots i{width:13px;height:13px}.tools div{grid-template-columns:minmax(0,1fr);gap:0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="in">
+<nav><b>rssWiki</b><a href="#how">How it works</a><a href="#agents">Agents</a><a href="#run">Run it</a><a href="https://github.com/ckluis/rssWiki">GitHub</a></nav>
+<div class="intro"><h1>Turn the feeds you follow into a wiki</h1>
+<div><p>rssWiki reads every new article, pulls out the names and key statements, and gives each recurring name its own page. It runs on your computer and needs no API key.</p><a class="go" href="#run">Set it up</a></div></div>
+<div class="demo">
+<section class="read" aria-label="Article">
+<div class="bar"><span id="where">Article 1 of 7</span><button id="own">Use my text</button><button id="next">Next article</button></div>
+<textarea id="mine" hidden aria-label="Your text" placeholder="Paste an article here. Names need to appear at least twice."></textarea>
+<h3 id="title"></h3><div id="body"></div>
+</section>
+<section class="wiki" aria-label="Wiki">
+<h3>Topics in the wiki</h3><p class="say">One square per article. Pick a topic to find it in the text.</p>
+<ul id="topics"></ul><p id="lone"></p>
+<div id="says"><h3>Key statements</h3><ul id="claims"></ul></div>
+</section>
+</div>
+<p class="note">This is rssWiki's own extractor running in your browser. The seven sample articles are made up, and text you paste stays on this page.</p>
+</div></header>
+
+<main>
+<section class="band"><div class="in two">
+<div><h2>Every topic page writes itself</h2>
+<ul class="points">
+<li><b>Follow a subject across sources</b><span>All the coverage of one name, whichever feed it came from.</span></li>
+<li><b>See what goes together</b><span>Topics that share articles link to each other, and you can filter by any pair.</span></li>
+<li><b>Jump anywhere with ⌘K</b><span>Search topics and full text, or paste a URL to add it.</span></li>
+<li><b>Look back week by week</b><span>A weekly digest gathers the main statements and most cited stories. You review it before it's published.</span></li>
+</ul></div>
+<figure class="shot"><img src="topic.webp" width="1650" height="1230" loading="lazy" alt="A topic page for Harbour Trust: a summary, similar topics, a filter box and cards for related topics"><figcaption>The app, filled with the same seven sample articles.</figcaption></figure>
+</div></section>
+
+<section class="band tint" id="how"><div class="in">
+<h2>Four steps, every hour</h2>
+<ol class="steps">
+<li><h3>Check the feeds</h3><p>New links from RSS, Atom, YouTube and Reddit feeds join a queue. Links it has already seen are skipped.</p></li>
+<li><h3>Read the articles</h3><p>Each page is fetched and reduced to its text. Pages that fail are marked, and the rest carry on.</p></li>
+<li><h3>Pull out names</h3><p>Fixed rules find names and statements. A name becomes a topic when <b>a second article</b> mentions it.</p></li>
+<li><h3>Link it all up</h3><p>Articles that share rare topics are connected. Everything is stored in <b>one SQLite file</b> you own.</p></li>
+</ol>
+</div></section>
+
+<section class="band" id="agents"><div class="in">
+<h2>Your agent can read it too</h2>
+<p class="lead">rssWiki includes an MCP server with ten tools, so an AI assistant can answer from the sources you chose.</p>
+<dl class="tools" id="tools"></dl>
+</div></section>
+
+<section class="band tint" id="run"><div class="in half">
+<div><h2>Run it</h2><p class="lead">You need Node 24.3 or newer. Then open localhost:44100 and add a feed.</p>
+<pre>git clone https://github.com/ckluis/rssWiki
+cd rssWiki/app
+npm install
+cp .env.example .env
+npm run dev</pre>
+<p class="lead">Two scripts, <code>poll-hourly.sh</code> and <code>drain-hourly.sh</code>, keep it up to date. The <a href="https://github.com/ckluis/rssWiki/blob/main/app/DEPLOY.md">deploy guide</a> covers running them on a small server.</p></div>
+<div><h2>Point it at your subject</h2><p class="lead">A subject is one folder. Copy the starter to set the feeds, the wording and any names you want grouped.</p>
+<pre>cp -r app/domains/starter app/domains/gardens
+
+// app/domains/gardens/index.ts
+feeds: [{
+  slug: 'moss',
+  name: 'Moss Journal',
+  homepage: 'https://example.com',
+  feedUrl: 'https://example.com/feed.xml',
+  mode: 'feeds',
+}]</pre>
+<p class="lead">Set <code>RSSWIKI_DOMAIN=gardens</code> in <code>.env</code> and give it its own database file. The <a href="https://github.com/ckluis/rssWiki/blob/main/app/app/domains/README.md">domain guide</a> has the rest.</p></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Good to know before you start</h2>
+<ul class="points half" style="gap:0 56px">
+<li><b>Statements are quotes, not facts</b><span>They are sentences lifted from the article. Nothing checks whether they're true.</span></li>
+<li><b>It works best in English</b><span>Names are found by capital letters and repetition, so other languages give weaker results.</span></li>
+<li><b>Some noise gets through</b><span>Rules sometimes pick up a byline or a common word. Spelling variants of one name can be merged in your subject folder.</span></li>
+<li><b>It's built for one person</b><span>There is one owner. If you put it online, visitors see summaries and links, and only you see the full text.</span></li>
+</ul>
+</div></section>
+</main>
+<footer class="band"><div class="in"><b>rssWiki</b><a href="https://github.com/ckluis/rssWiki/blob/main/LICENSE">MIT license</a><a href="https://github.com/ckluis/rssWiki">Source on GitHub</a><a href="https://github.com/ckluis/rssWiki/issues">Report a problem</a></div></footer>
+<script src="extractor.js"></script>
+<script>
+{
+const samples=[
+{"src": "Harbour Log", "t": "Tern Ferries orders two battery boats for the Marlow Bay crossing", "b": ["Tern Ferries has ordered two battery-electric boats for the Marlow Bay crossing, replacing diesel vessels that have run since 1994. Each boat carries 180 passengers and a 2.4 MWh battery.", "\"The crossing is eleven minutes, and that is short enough to charge at every stop,\" said Ines Okafor, who runs the fleet at Tern Ferries. Ines Okafor expects the first boat to enter service in spring 2027.", "The Harbour Trust will build the charging pier at Pellan Quay. It estimates the work will cost 6.1 million, about a third of it from the regional clean transport fund. The Harbour Trust has not said who pays if the pier runs late."]},
+{"src": "Shoreline Notes", "t": "Why Pellan Quay needs a bigger cable", "b": ["A charging pier is mostly a grid problem. Pellan Quay is fed by a single 11 kV line that also serves the fish market and 900 homes.", "Engineers at the Harbour Trust measured a peak of 3.2 MW last winter, which leaves little room for two boats charging at once. The Harbour Trust wants a dockside battery that fills overnight and empties into the boats by day.", "Tern Ferries says that plan would cut its peak demand by 60 percent. Critics argue the battery should have been part of the first budget. Marlow Bay residents will see the design in March."]},
+{"src": "Kelp Weekly", "t": "Kelp farmers and ferries agree to share Marlow Bay", "b": ["Kelp farmers in Marlow Bay have agreed to move 14 lines out of the ferry channel before the new timetable starts. Kelp grows fastest between November and May, when crossings are least frequent.", "The Saltgrass Cooperative, which holds nine of the leases, asked for quieter boats in return. Saltgrass Cooperative divers recorded 40 percent less underwater noise during a test with a borrowed electric boat.", "Ines Okafor called the deal \"a fair swap\". Tern Ferries will slow to eight knots beside the farm."]},
+{"src": "Harbour Log", "t": "Saltgrass Cooperative opens a drying shed at Pellan Quay", "b": ["The Saltgrass Cooperative has opened a kelp drying shed at Pellan Quay, using waste heat from the fish market's cold store. The shed can dry four tonnes of kelp a day.", "Until now the Saltgrass Cooperative trucked wet kelp 70 kilometres inland. Moving the work to Pellan Quay removes about 600 truck trips a year.", "The Harbour Trust leased the building for ten years at a reduced rent. It will review the lease if the charging pier needs the space."]},
+{"src": "Shoreline Notes", "t": "The first winter count from the Marlow Bay seal survey", "b": ["Volunteers counted 212 seals in Marlow Bay this winter, up from 187 a year ago. The Marlow Bay survey has run every January since 2016.", "Ruth Adeyemi, who leads the count, thinks quieter boats could help but says one season proves nothing. Ruth Adeyemi will repeat the survey after the electric ferries have run for a full year.", "The Harbour Trust pays for the survey boat. Its data will be published in full for the first time."]},
+{"src": "Harbour Log", "t": "Harbour Trust picks an overnight battery for the charging pier", "b": ["The Harbour Trust has chosen a 5 MWh dockside battery for the charging pier at Pellan Quay. It will charge between midnight and six, when power is cheapest.", "Ines Okafor of Tern Ferries said the choice lets both boats charge at once without a new cable. The battery adds 1.3 million to the cost of the pier, according to the Harbour Trust.", "Work at Pellan Quay starts in September and should take seven months."]},
+{"src": "Kelp Weekly", "t": "What a cleaner harbour does for kelp", "b": ["Kelp needs light, and light needs clear water. Ruth Adeyemi measured water clarity at twelve points in Marlow Bay and found the best readings furthest from the diesel ferry route.", "Ruth Adeyemi expects the difference to shrink once Tern Ferries retires its diesel boats. The Saltgrass Cooperative plans to plant six new kelp lines on that side of Marlow Bay."]}
+]
+const tools=[['wiki_search','Search topics and full text'],['wiki_article','Read one article with its statements'],['wiki_topics','List topics by coverage'],['wiki_topic','Open one topic page'],['wiki_sources','List the sources you follow'],['wiki_recent','See the newest articles'],['queue_status','Check what is waiting to be read'],['queue_process','Read the next articles in the queue'],['source_pending','List sources waiting for review'],['source_evaluate','Check a suggested source and add it if it passes']]
+const $=id=>document.getElementById(id)
+const esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const run=(t,text)=>({t,text,names:rssWiki.deriveEntities(t+'\n'+text,8,t).map(e=>e.label),claims:rssWiki.deriveClaims(text,3).map(c=>c.text)})
+const base=samples.map(s=>({...run(s.t,s.b.join(' ')),b:s.b,src:s.src}))
+let at=0,own=false,pick='',mine=null
+const all=()=>mine?[...base,mine]:base
+function draw(){
+  const list=all(),a=own?(mine||{t:'',b:[],names:[],claims:[]}):base[at]
+  const seen=new Map();list.forEach((x,i)=>x.names.forEach(n=>seen.set(n,[...(seen.get(n)||[]),i])))
+  const now=own?base.length:at
+  const topics=[...seen].filter(x=>x[1].length>1).sort((x,y)=>y[1].length-x[1].length||x[0].localeCompare(y[0]))
+  $('where').textContent=own?'Your text':`Article ${at+1} of ${base.length}, ${a.src}`
+  $('own').textContent=own?'Back to samples':'Use my text'
+  $('next').hidden=own;$('mine').hidden=!own
+  $('title').textContent=a.t
+  const names=[...new Set([...a.names,...topics.map(x=>x[0])])].sort((x,y)=>y.length-x.length).map(n=>esc(n).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
+  const re=names.length?new RegExp(`(?<![\\p{L}\\d])(${names.join('|')})(?![\\p{L}\\d])`,'gu'):null
+  $('body').innerHTML=a.b.map(p=>`<p>${re?esc(p).replace(re,m=>`<mark${m===esc(pick)?' class="hot"':''}>${m}</mark>`):esc(p)}</p>`).join('')
+  $('topics').innerHTML=topics.map(([n,on])=>`<li><button data-n="${esc(n)}" aria-pressed="${n===pick}">${esc(n)}<span class="dots" role="img" aria-label="${on.length} of ${list.length} articles">${list.map((_,i)=>`<i class="${on.includes(i)?'on':''}${i===now?' now':''}"></i>`).join('')}</span></button></li>`).join('')
+  const lone=a.names.filter(n=>seen.get(n).length<2)
+  $('lone').textContent=lone.length?`Waiting for a second article: ${lone.join(', ')}`:''
+  $('claims').innerHTML=a.claims.map(c=>`<li>${esc(c)}</li>`).join('')||'<li>None yet.</li>'
+}
+$('next').onclick=()=>{at=(at+1)%base.length;draw()}
+$('own').onclick=()=>{own=!own;draw();if(own)$('mine').focus()}
+$('mine').oninput=e=>{const v=e.target.value.trim();mine=v?{...run('',v),b:v.split(/\n+/)}:null;draw()}
+$('topics').onclick=e=>{const b=e.target.closest('button');if(!b)return;const n=b.dataset.n;pick=pick===n?'':n
+  if(pick&&!own&&!base[at].names.includes(pick))at=base.findIndex(x=>x.names.includes(pick))
+  draw();[...document.querySelectorAll('#topics button')].find(x=>x.dataset.n===n)?.focus()}
+$('tools').innerHTML=tools.map(([n,d])=>`<div><dt>${n}</dt><dd>${d}</dd></div>`).join('')
+draw()
+}
+</script>
+</body>
+</html>

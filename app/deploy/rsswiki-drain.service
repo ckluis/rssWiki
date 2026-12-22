@@ -1,0 +1,15 @@
+[Unit]
+Description=rssWiki hourly queue drain (ingests queued article URLs)
+After=rsswiki.service
+Requires=rsswiki.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker run --rm \
+  -v rsswiki-data:/data \
+  -e RSSWIKI_DB=/data/rsswiki.db \
+  --entrypoint /bin/sh rsswiki:latest \
+  -c "node tmp/process-queue.mjs --limit=200"
+
+[Install]
+WantedBy=multi-user.target

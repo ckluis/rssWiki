@@ -1,0 +1,20 @@
+[Unit]
+Description=rssWiki personal wiki
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+# Must set RSSWIKI_OWNER_TOKEN: without it anyone can change the wiki.
+EnvironmentFile=/etc/rsswiki.env
+ExecStartPre=-/usr/bin/docker stop rsswiki
+ExecStartPre=-/usr/bin/docker rm rsswiki
+ExecStart=/usr/bin/docker run --rm --name rsswiki \
+  -p 127.0.0.1:44199:44199 \
+  -v rsswiki-data:/data \
+  --env-file /etc/rsswiki.env \
+  rsswiki:latest
+ExecStop=/usr/bin/docker stop rsswiki
+
+[Install]
+WantedBy=multi-user.target
