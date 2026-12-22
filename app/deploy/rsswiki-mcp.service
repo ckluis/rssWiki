@@ -1,0 +1,18 @@
+[Unit]
+Description=rssWiki MCP (streamable HTTP) for remote agents
+After=rsswiki.service
+Requires=rsswiki.service
+
+[Service]
+Restart=always
+EnvironmentFile=/etc/rsswiki-mcp.env
+ExecStart=/usr/bin/docker run --rm --name rsswiki-mcp \
+  -p 127.0.0.1:44200:44200 \
+  -v rsswiki-data:/data \
+  --env-file /etc/rsswiki-mcp.env \
+  rsswiki:latest \
+  node --import remix/node-tsx app/mcp/server.ts
+ExecStop=/usr/bin/docker stop rsswiki-mcp
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+{
+  "_note": "Theme 9 fixture: same 3 sample pages as bookmarks-sample.html, in generic bookmark-export JSON. Run: node --import remix/node-tsx app/scripts/ingest-bookmarks.ts --file app/scripts/fixtures/bookmarks-sample.json",
+  "bookmarks": [
+    { "url": "https://simonwillison.net/", "title": "Simon Willison's Weblog", "created_at": 1757280000 },
+    { "url": "https://karpathy.github.io/", "title": "Andrej Karpathy blog", "created_at": 1757366400 },
+    { "url": "https://lilianweng.github.io/", "title": "Lil'Log — Lilian Weng", "created_at": 1757452800 }
+  ]
+}
