@@ -4,12 +4,11 @@ import { css } from 'remix/ui'
 import { routes } from '../../routes.ts'
 import { Shell } from '../../ui/shell.tsx'
 import type { HeadMeta } from '../../ui/shell.tsx'
+import { timeAgo } from '../../utils/time.ts'
 import type { SourceStats } from '../../data/ingest.ts'
 
-// Sources is a public directory (name · connection · coverage) with two
-// doors: anyone may SUGGEST a URL (evaluated before it can stick), while
-// the edit UI renders for the owner only — mutations require the owner
-// token (see app/middleware/owner.ts).
+// Everyone sees the sources and may suggest one; only the owner can add,
+// check, pause or review.
 import type { SuggestionRow } from './controller.tsx'
 import { domain } from '../../domain/index.ts'
 
@@ -18,8 +17,7 @@ export function SourcesPage(handle: Handle<{ sources: SourceStats[]; suggestions
     <Shell title={`Sources — ${domain.site.title}`} head={handle.props.head}>
       <h1 mix={css({ fontSize: '26px', margin: '4px 0 4px' })}>Sources</h1>
       <p mix={css({ color: 'var(--muted)', marginTop: 0 })}>
-        {handle.props.sources.length} subscriptions — name, connection type, coverage. To propose one, suggest a URL below; every suggestion is
-        evaluated for feed health before it can become permanent.{' '}
+        The feeds and sites this wiki reads.{' '}
         <a href={routes.queue.index.href()} mix={css({ color: 'var(--accent)' })}>
           Ingest queue ({handle.props.pending} pending) →
         </a>
@@ -28,6 +26,14 @@ export function SourcesPage(handle: Handle<{ sources: SourceStats[]; suggestions
         <p role="status" mix={css({ border: '1px solid var(--accent)', borderRadius: '10px', padding: '10px 14px', fontSize: '14px' })}>
           {handle.props.notice}
         </p>
+      ) : null}
+      {handle.props.owner ? (
+        <form method="post" action={routes.sources.create.href()} mix={css({ display: 'flex', gap: '8px', flexWrap: 'wrap', margin: '18px 0' })}>
+          <input name="url" required aria-label="Feed or site address" placeholder="Paste a feed or site address" mix={[inputStyle, css({ flex: '1 1 260px' })]} />
+          <button type="submit" mix={primaryBtnStyle}>
+            Add source
+          </button>
+        </form>
       ) : null}
       <h2 mix={css({ fontSize: '18px', margin: '20px 0 10px' })}>Subscribed ({handle.props.sources.length})</h2>
       <ul mix={css({ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' })}>
@@ -45,49 +51,57 @@ export function SourcesPage(handle: Handle<{ sources: SourceStats[]; suggestions
               <div mix={css({ flex: '1 1 240px', minWidth: 0 })}>
                 <strong>{src.name}</strong>{' '}
                 <span mix={css({ color: 'var(--muted)', fontSize: '13px' })}>
-                  · {src.ingest_mode} · {src.articleCount} articles
+                  · {src.articleCount} {src.articleCount === 1 ? 'article' : 'articles'}
+                  {src.active ? (src.last_checked_at ? ` · checked ${timeAgo(src.last_checked_at)}` : '') : ' · paused'}
                 </span>
                 <div mix={css({ color: 'var(--muted)', fontSize: '12.5px', overflow: 'hidden', textOverflow: 'ellipsis' })}>
-                  {src.homepage}
+                  {src.feed_url ?? src.homepage}
                 </div>
+                {src.active && src.last_error ? <div mix={css({ color: 'var(--red)', fontSize: '12.5px' })}>{src.last_error}</div> : null}
               </div>
-              {handle.props.owner ? (
-                src.feed_url ? (
-                  <form method="post" action={routes.sources.fetch.href({ id: String(src.id) })}>
+              {handle.props.owner && src.feed_url ? (
+                <div mix={css({ display: 'flex', gap: '8px' })}>
+                  {src.active ? (
+                    <form method="post" action={routes.sources.fetch.href({ id: String(src.id) })}>
+                      <button type="submit" mix={ghostBtnStyle}>
+                        Check now
+                      </button>
+                    </form>
+                  ) : null}
+                  <form method="post" action={(src.active ? routes.sources.pause : routes.sources.resume).href({ id: String(src.id) })}>
                     <button type="submit" mix={ghostBtnStyle}>
-                      Fetch now
+                      {src.active ? 'Pause' : 'Resume'}
                     </button>
                   </form>
-                ) : (
-                  <span mix={css({ color: 'var(--muted)', fontSize: '12.5px' })}>browser pass pending</span>
-                )
-              ) : src.feed_url ? (
-                <span mix={css({ color: 'var(--muted)', fontSize: '12.5px' })}>feed</span>
+                </div>
               ) : (
-                <span mix={css({ color: 'var(--muted)', fontSize: '12.5px' })}>site</span>
+                <span mix={css({ color: 'var(--muted)', fontSize: '12.5px' })}>{src.feed_url ? 'feed' : 'pages'}</span>
               )}
             </div>
           </li>
         ))}
       </ul>
-      <h2 mix={css({ fontSize: '18px', margin: '24px 0 10px' })}>Suggest a source</h2>
-      <p mix={css({ color: 'var(--muted)', fontSize: '13.5px', marginTop: 0 })}>
-        Paste any feed or site URL. It lands in the review queue — an evaluation pass checks feed health and duplication before it can become a
-        subscription. Nothing is fetched from your submission alone.
-      </p>
-      <form method="post" action={routes.sources.suggest.href()} mix={css({ display: 'grid', gap: '8px', maxWidth: '520px' })}>
-        <label mix={labelStyle}>
-          Feed or site URL
-          <input name="url" type="url" required placeholder="https://…" mix={inputStyle} />
-        </label>
-        <label mix={labelStyle}>
-          Name <span mix={css({ color: 'var(--muted)' })}>(optional)</span>
-          <input name="name" maxLength={120} placeholder="Who publishes this?" mix={inputStyle} />
-        </label>
-        <button type="submit" mix={[ghostBtnStyle, css({ justifySelf: 'start' })]}>
-          Suggest for review
-        </button>
-      </form>
+      {handle.props.owner ? null : (
+        <>
+          <h2 mix={css({ fontSize: '18px', margin: '24px 0 10px' })}>Suggest a source</h2>
+          <p mix={css({ color: 'var(--muted)', fontSize: '13.5px', marginTop: 0 })}>
+            Paste any feed or site URL. The owner reviews it before it is added.
+          </p>
+          <form method="post" action={routes.sources.suggest.href()} mix={css({ display: 'grid', gap: '8px', maxWidth: '520px' })}>
+            <label mix={labelStyle}>
+              Feed or site URL
+              <input name="url" type="url" required placeholder="https://…" mix={inputStyle} />
+            </label>
+            <label mix={labelStyle}>
+              Name <span mix={css({ color: 'var(--muted)' })}>(optional)</span>
+              <input name="name" maxLength={120} placeholder="Who publishes this?" mix={inputStyle} />
+            </label>
+            <button type="submit" mix={[ghostBtnStyle, css({ justifySelf: 'start' })]}>
+              Suggest for review
+            </button>
+          </form>
+        </>
+      )}
       {handle.props.owner && handle.props.suggestions.length > 0 ? (
         <>
           <h2 mix={css({ fontSize: '18px', margin: '24px 0 10px' })}>Review queue (owner)</h2>
@@ -145,6 +159,16 @@ const inputStyle = css({
   border: '1px solid var(--line)',
   borderRadius: '10px',
   padding: '8px 12px',
+})
+const primaryBtnStyle = css({
+  background: 'var(--accent)',
+  border: 0,
+  color: '#06281a',
+  fontWeight: 700,
+  borderRadius: '10px',
+  padding: '8px 16px',
+  cursor: 'pointer',
+  fontSize: '14px',
 })
 const ghostBtnStyle = css({
   background: 'transparent',

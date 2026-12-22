@@ -7,8 +7,8 @@ let at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
 await build({
   stdin: {
-    contents: `import { deriveClaims, deriveEntities } from './derive.ts'
-      window.rssWiki = { deriveClaims, deriveEntities }`,
+    contents: `import { countNames, deriveClaims, deriveEntities } from './derive.ts'
+      window.rssWiki = { countNames, deriveClaims, deriveEntities }`,
     resolveDir: at('../utils'),
   },
   bundle: true,

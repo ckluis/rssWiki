@@ -2,7 +2,7 @@ import type { Handle } from 'remix/ui'
 import { css } from 'remix/ui'
 
 import { routes } from '../../routes.ts'
-import { Kbd, Shell } from '../../ui/shell.tsx'
+import { Shell } from '../../ui/shell.tsx'
 import type { HeadMeta } from '../../ui/shell.tsx'
 import { CommandPalette } from '../public/command-palette.tsx'
 import type { FailedItem, QueueCounts, QueuedItem } from '../../data/queue.ts'
@@ -40,8 +40,7 @@ export function QueuePage(handle: Handle<QueueProps>) {
       <Shell title={`Ingest queue — ${domain.site.title}`} head={handle.props.head}>
         <h1 mix={css({ fontSize: '26px', margin: '4px 0 4px' })}>Ingest queue</h1>
         <p mix={css({ color: 'var(--muted)', marginTop: 0 })}>
-          What discovery found and what still needs processing. The hourly poll fills this;
-          drains run here, via <Kbd>⌘K</Kbd> ingest, or the MCP <code>queue_process</code> tool.
+          New links waiting to be read. They are read automatically after each feed check.
         </p>
         {handle.props.notice ? (
           <p role="status" mix={css({ border: '1px solid var(--accent)', borderRadius: '10px', padding: '10px 14px', fontSize: '14px' })}>
@@ -88,7 +87,7 @@ export function QueuePage(handle: Handle<QueueProps>) {
             ))}
           </ul>
         ) : (
-          <p mix={css({ color: 'var(--muted)' })}>Queue is clear — the next poll will refill it.</p>
+          <p mix={css({ color: 'var(--muted)' })}>Nothing is waiting. New articles are read as they arrive.</p>
         )}
         {handle.props.failed.length > 0 ? (
           <>

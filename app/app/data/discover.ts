@@ -1,4 +1,5 @@
 import { fetchText } from './fetch.ts'
+import { decodeEntities } from '../utils/html.ts'
 import { normalizeUrl, parseFeed } from './ingest.ts'
 
 export interface DiscoveredFeed {
@@ -53,12 +54,8 @@ export function pageTitle(html: string): string | null {
     html.match(/<meta[^>]*property="og:title"[^>]*content="([^"]+)"/i)?.[1] ??
     html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
   if (!t) return null
-  return t
+  return decodeEntities(t)
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140)
@@ -69,7 +66,7 @@ export function channelTitle(xml: string): string | null {
     xml.match(/<channel[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ??
     xml.match(/<feed[^>]*>[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
   if (!t) return null
-  return t
+  return decodeEntities(t)
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
@@ -81,7 +78,8 @@ async function probeFeed(url: string): Promise<DiscoveredFeed | null> {
   if (!fetched.ok) return null
   let items = parseFeed(fetched.text)
   if (items.length === 0) return null
-  return { url, title: channelTitle(fetched.text), count: items.length }
+  // Where it was really found, so one feed at two addresses is one feed.
+  return { url: fetched.url, title: channelTitle(fetched.text), count: items.length }
 }
 
 // Same-origin page URLs from sitemap.xml (+ one sitemapindex level).
@@ -133,15 +131,21 @@ export async function discover(rawUrl: string): Promise<DiscoverResult> {
   let fetched = await fetchText(url, 15000)
   let html = fetched.ok ? fetched.text : ''
   let title = html ? pageTitle(html) : null
-  let candidates = [...feedLinksFromHtml(html, url), ...wellKnownFeeds(origin)]
   let feeds: DiscoveredFeed[] = []
   let seen = new Set<string>()
+  // The link may be the feed itself.
+  let own = parseFeed(html)
+  if (own.length > 0) {
+    feeds.push({ url: fetched.url, title: channelTitle(html), count: own.length })
+    seen.add(url).add(fetched.url)
+  }
+  let candidates = [...feedLinksFromHtml(html, url), ...wellKnownFeeds(origin)]
   for (let c of candidates) {
     if (seen.has(c)) continue
     seen.add(c)
     if (feeds.length >= 5) break
     let probed = await probeFeed(c)
-    if (probed) feeds.push(probed)
+    if (probed && !feeds.some((f) => f.url === probed.url)) feeds.push(probed)
   }
   let sitePages = await sitemapPageUrls(origin)
   return { url, origin, title, feeds, siteCount: sitePages.length > 0 ? sitePages.length : null }

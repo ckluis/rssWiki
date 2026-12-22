@@ -67,6 +67,8 @@ export function extractReadable(html: string): { text: string; status: 'ok' | 'e
     let t = stripTags(m[2])
     if (t.length > 40) blocks.push(t)
   }
+  // Pages tend to end in a list of other headlines.
+  while (blocks.length > 3 && blocks.at(-1)!.length < 200 && !/[.!?:。！？…]['"”’»)\]]*$/.test(blocks.at(-1)!)) blocks.pop()
   let text = blocks.join('\n\n').slice(0, 12000)
   if (text.length >= 200) return { text, status: 'ok' }
   // Fallback: non-HTML bodies (reader proxies return markdown) or pages
@@ -171,9 +173,10 @@ const BOILERPLATE = /\b(copy link|share this|subscribe (to|now)|sign up|newslett
 export function splitSentences(text: string): string[] {
   return text
     .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“])/)
+    .split(/(?<=[.!?]["”’»)]?)\s+(?=[\p{Lu}\p{N}"“«¿¡])|(?<=[。！？])/u)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 40 && s.length <= 400 && !BOILERPLATE.test(s))
+    // A character of Chinese or Japanese says about as much as three letters.
+    .filter((s) => s.length >= (/[。！？]$/.test(s) ? 14 : 40) && s.length <= 400 && !BOILERPLATE.test(s))
 }
 
 export function deriveSummary(text: string, maxLen = 280): string {
@@ -205,7 +208,7 @@ const PREDICT_RE = /\b(will|expect|predict|forecast|future|roadmap|coming soon)\
 const OPINION_RE = /\b(believe|think|should|must|important|believe|argue|view)\b/i
 
 export function deriveClaims(text: string, maxClaims = 5): DerivedClaim[] {
-  let scored = splitSentences(text).filter((s) => /[.!?]["'”’)\]]*$/.test(s)).map((s) => {
+  let scored = splitSentences(text).filter((s) => /[.!?。！？]["'”’»)\]]*$/.test(s)).map((s) => {
     let signals = CLAIM_SIGNALS.filter((re) => re.test(s)).length
     let stance: Stance = PREDICT_RE.test(s) ? 'prediction' : OPINION_RE.test(s) ? 'opinion' : 'fact'
     return { text: s, stance, importance: Math.min(0.95, 0.45 + signals * 0.12), quote: s }
@@ -451,16 +454,58 @@ const NAME_WORD = "\\p{Lu}[\\p{L}\\p{N}]*(?:[&.+-][\\p{Lu}\\p{N}][\\p{L}\\p{N}]*
 const NEW_PLACES = new Set(['York', 'Zealand', 'Jersey', 'Delhi', 'Orleans', 'Hampshire', 'Mexico', 'England'])
 const NAME_RUN = new RegExp(`${NAME_WORD}(?: (?:(?:of|de|van|von|der|la|du) (?:the )?)?${NAME_WORD}){0,3}`, 'gu')
 
+// Articles and prepositions that open a sentence and are no part of the name
+// after them. Only dropped there: "Las Vegas" mid-sentence stays whole.
+const OPENERS = new Set(
+  'El La Los Las Un Una Unos Unas En De Del Al Con Para Por Según Le Les Des Du Une Aux Chez Dans Selon Pour Avec Der Die Das Dem Den Ein Eine Einen Im Beim Zum Zur Nach Von Vom Mit Bei Für Het Een Volgens Van Met Voor Il Lo Gli Nel Nella Della Secondo Con Per O Os As Um Uma Em No Na Nos Nas Do Da Segundo Ett Och Ifølge Enligt'.split(' '),
+)
+
+// Capitalized words that name nothing on their own. "American Airlines" and
+// "Gemini API" are still names.
+const NOT_ALONE = new Set(
+  'True False None Null Opens Expand Close Loading Speech Black White Green Red Blue Internet Web Online American Chinese European French German British English Indian Japanese Korean Russian Ukrainian Canadian Italian Spanish Portuguese Dutch Swedish Norwegian Danish Finnish Polish Turkish Greek Irish Scottish Welsh Swiss Austrian Belgian Israeli Iranian Arab African Asian Australian Brazilian Mexican Western Eastern Northern Southern Republican Republicans Democrat Democrats Democratic Christian Muslim Jewish Christmas Easter API APIs HTTP HTTPS IP UI UX CLI SDK VM JSON CSS SQL CSV RSS QR ETA FYI DIY USA EST PST CET CEST GDP HR IT GET POST PUT PATCH DELETE Reacted Subscribe Sponsored Advertisement'.split(' '),
+)
+
+const BIO_ROLE = /\b(?:reporter|editor|journalist|writer|correspondent|columnist|contributor|blogger|covers|writes about|has written for|is the author of)\b/i
+
+/** Who wrote it, from the byline or the "about the author" line. They are no topic. */
+export function isWriter(name: string, text: string, author = ''): boolean {
+  if (author && author.toLowerCase().includes(name.toLowerCase())) return true
+  if (!/^\S+ \S+/.test(name)) return false
+  let safe = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (new RegExp(`(?:^|\\n)\\s*(?:by|von|par|por|door|di) ${safe}\\b`, 'iu').test(text)) return true
+  // The bio opens with the name: "Ana Ruiz is a senior reporter at …"
+  let bio = text.match(new RegExp(`(?:^|\\n|[.!?]\\s+)(?:\\p{Lu}[\\p{L}.]* ){0,2}${safe}(?:,? | is | was )[^.!?\\n]{0,160}`, 'u'))?.[0]
+  return bio !== undefined && BIO_ROLE.test(bio) && /\b(?:is|was|covers|writes|has)\b/.test(bio.slice(0, name.length + 40))
+}
+
+// German capitalizes every noun. A noun gives itself away by the article or
+// adjective in front of it; a name mostly stands alone ("von Siemens").
+const GERMAN = /(?<!\p{L})(?:der|die|das|und|nicht|ist|mit|auf|eine?|wird|sind)(?!\p{L})/gu
+const GERMAN_NOUN_LEAD =
+  /(?<!\p{L})(?:am|im|zum|zur|vom|beim|ins|zwei|drei|vier|kein|ein|sein|ihr|mehr|viel|(?!(?:über|unter|hinter|neben|gegen|zwischen|wegen|sagte|sagten|lieferte|liefert|aber|oder)\s)\p{L}+(?:e|en|er|es|em)|der|die|das|dem|den|des) $/iu
+
+function looksGerman(text: string): boolean {
+  let words = text.match(/\p{L}+/gu)?.length ?? 0
+  return words > 20 && (text.match(GERMAN)?.length ?? 0) / words > 0.06
+}
+
 /**
- * Finds proper names no vocabulary lists: runs of capitalized words that
- * recur in one article. A capital at the start of a sentence proves nothing,
- * so a single word must also appear capitalized mid-sentence and never in
- * lowercase. Returns name → mentions.
+ * Counts the proper names in a text: runs of capitalized words. A capital at
+ * the start of a sentence proves nothing, so a single word must also appear
+ * capitalized mid-sentence and never in lowercase.
  */
-export function mineNames(text: string, headline = ''): Map<string, number> {
+export function countNames(text: string): Map<string, number> {
   let count = new Map<string, number>()
+  let opened = new Map<string, string>()
+  let starts = new Map<string, number>()
+  let nounLed = new Map<string, number>()
+  let german = looksGerman(text)
   let lower = new Set(text.match(/(?<![\p{L}\p{N}])\p{Ll}[\p{L}\p{N}]*/gu) ?? [])
-  for (let sentence of text.split(/\n+|(?<=[.!?:;]["”’)]?)\s+/)) {
+  // Short lines without an ending are headings and lists of other stories.
+  // The first line is the headline.
+  let lines = text.split(/\n+/).filter((l, i) => i === 0 || /[.!?:;。！？…]["'”’»)\]]*\s*$/.test(l) || l.length > 250)
+  for (let sentence of lines.flatMap((l) => l.split(/(?<=[.!?:;]["”’)]?)\s+/))) {
     let words = sentence.trim().split(/\s+/)
     // Title Case lines (headings, link lists) capitalize everything.
     if (words.length >= 4 && words.filter((w) => /^\p{Lu}/u.test(w)).length / words.length > 0.6) continue
@@ -468,22 +513,52 @@ export function mineNames(text: string, headline = ''): Map<string, number> {
     for (let m of sentence.matchAll(NAME_RUN)) {
       let parts = m[0].split(' ')
       // "New" is an ordinary word except in place names.
-      if (parts[0] === 'New' && NEW_PLACES.has(parts[1])) parts.splice(0, 2, `New ${parts[1]}`)
+      let place = parts.findIndex((w, i) => w === 'New' && NEW_PLACES.has(parts[i + 1]))
+      if (place >= 0) parts.splice(place, 2, `New ${parts[place + 1]}`)
       if (/^\p{Lu}{2,5}s$/u.test(parts.at(-1)!)) parts.push(parts.pop()!.slice(0, -1)) // LLMs → LLM
       let atStart = m.index === start
+      let opener = ''
+      if (atStart && parts.length > 1 && OPENERS.has(parts[0])) opener = `${parts.shift()} `
       while (parts.length > 0 && (PHRASE_STOP.has(parts[0]) || /^\p{Ll}/u.test(parts[0]))) {
         parts.shift()
         atStart = false
       }
       while (parts.length > 0 && (PHRASE_STOP.has(parts.at(-1)!) || /^\p{Ll}/u.test(parts.at(-1)!))) parts.pop()
       // "Yesterday Acme" style openers: drop a first word used in lowercase elsewhere.
-      if (atStart && parts.length > 1 && lower.has(parts[0].toLowerCase())) parts.shift()
-      else if (atStart && parts.length === 1) continue
+      if (atStart && !opener && parts.length > 1 && lower.has(parts[0].toLowerCase())) {
+        parts.shift()
+        while (/^\p{Ll}/u.test(parts[0] ?? '')) parts.shift()
+      }
+      else if (atStart && !opener && parts.length === 1) {
+        starts.set(parts[0], (starts.get(parts[0]) ?? 0) + 1)
+        continue
+      }
       if (parts.length === 0 || parts.some((w) => PHRASE_STOP.has(w))) continue
       let name = parts.join(' ').replace(/^(?:\p{Lu}\.)+\p{Lu}$/u, (m) => m.replaceAll('.', '')) // U.S → US
-      if (parts.length === 1 && (name.length < 3 || lower.has(name.toLowerCase())) && !/^\p{Lu}{2,6}$/u.test(name)) continue
+      let acronym = /^\p{Lu}{2,6}$/u.test(name)
+      if (NOT_ALONE.has(name)) continue
+      if (parts.length === 1 && (name.length < 3 || lower.has(name.toLowerCase())) && !acronym) continue
+      if (opener) opened.set(name, opener + name)
+      if (german && parts.length === 1 && !acronym && (opener || GERMAN_NOUN_LEAD.test(sentence.slice(0, m.index)))) nounLed.set(name, (nounLed.get(name) ?? 0) + 1)
       count.set(name, (count.get(name) ?? 0) + 1)
     }
+  }
+  // "Batterie von Siemens", "fleet of Tern Ferries": when the tail is a name of
+  // its own and the whole phrase was a one-off, the mention belongs to the tail.
+  for (let [name, n] of [...count]) {
+    let tail = name.match(/ (?:of|de|van|von|der|la|du) (?:the )?(\p{Lu}.*)$/u)?.[1]
+    if (n > 1 || !tail || !(count.has(tail) || starts.has(tail))) continue
+    count.set(tail, (count.get(tail) ?? 0) + n)
+    count.delete(name)
+  }
+  // Opening a sentence counts once the name is known from the middle of one.
+  for (let [name, n] of starts) if (count.has(name)) count.set(name, count.get(name)! + n)
+  for (let [name, n] of nounLed) if (n / count.get(name)! > 0.3) count.delete(name)
+  // "El Salvador" also seen mid-sentence: the opener belongs to the name.
+  for (let [name, whole] of opened) {
+    if (!count.has(name) || !count.has(whole)) continue
+    count.set(whole, count.get(whole)! + count.get(name)!)
+    count.delete(name)
   }
   // A surname on its own counts toward the full name ("Curie" → "Marie Curie").
   for (let full of [...count.keys()].filter((n) => /^\S+ \S+$/.test(n))) {
@@ -493,6 +568,12 @@ export function mineNames(text: string, headline = ''): Map<string, number> {
       count.delete(last)
     }
   }
+  return count
+}
+
+/** Names an article is about: they recur in it. Returns name → mentions. */
+export function mineNames(text: string, headline = ''): Map<string, number> {
+  let count = countNames(text)
   let head = headline.toLowerCase()
   for (let [name, n] of count) {
     let inHeadline = head.includes(name.toLowerCase())

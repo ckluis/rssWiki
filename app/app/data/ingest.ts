@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import type { Database } from 'remix/data-table'
 
-import { articles, articleImages, articleTags, claims, links, sources, tags } from './schema.ts'
-import { tagIdByNorm } from './analytics.ts'
+import { articles, articleImages, articleTags, claims, links, pageBlocks, sources, tags } from './schema.ts'
+import { articlesMentioning, newNames, tagIdByNorm } from './analytics.ts'
 import { getSourceCounts, maybeRefreshGraphCache } from './graph-cache.ts'
-import { canonicalLabel, deriveClaims, deriveEntities, deriveSummary, deriveVariantTags, deriveVersions, extractDate, extractImages, extractReadable, isJunkItem, normLabel, tagTopics } from '../utils/derive.ts'
+import { canonicalLabel, countNames, deriveClaims, deriveEntities, deriveSummary, deriveVariantTags, deriveVersions, extractDate, extractImages, extractReadable, isJunkItem, isWriter, normLabel, tagTopics } from '../utils/derive.ts'
 import { decodeEntities, isHttpUrl } from '../utils/html.ts'
 import { fetchText } from './fetch.ts'
 import { domain } from '../domain/index.ts'
@@ -12,8 +12,7 @@ import type { Provider, TagKind } from '../domain/types.ts'
 
 export type { Provider }
 
-// Feed catalog of the active domain. Shared by the seed script, the poller
-// and the fetch-now route action.
+// Feed catalog of the active domain.
 export const PROVIDERS: Provider[] = domain.feeds
 
 // "Post title | Publisher" → "Post title", for publishers the domain names.
@@ -52,6 +51,8 @@ export interface FeedItem {
   url: string
   published: number
   summary: string
+  /** Everything the feed says about the item, as plain text. */
+  text: string
 }
 
 export function stripHtml(s: string): string {
@@ -73,29 +74,54 @@ function pickInner(match: RegExpMatchArray | null): string {
   return (match?.[2] ?? '').trim()
 }
 
+const MAX_FEED_TEXT = 12_000
+
+function feedItem(block: string, url: string, date: string, texts: string[]): FeedItem | null {
+  let title = stripHtml(pick(block.match(/<title[^>]*>([\s\S]*?)<\/title>/)))
+  if (!title || !isHttpUrl(url)) return null
+  let plain = texts.map((t) => stripHtml(t)).filter(Boolean)
+  return {
+    title,
+    url,
+    published: Date.parse(decodeEntities(date)) || Date.now(),
+    summary: (plain[0] ?? '').slice(0, 280),
+    text: plain.reduce((a, b) => (b.length > a.length ? b : a), '').slice(0, MAX_FEED_TEXT),
+  }
+}
+
 export function parseFeed(xml: string): FeedItem[] {
   let items: FeedItem[] = []
+  let add = (item: FeedItem | null) => item && items.push(item)
   for (let block of xml.match(/<item[\s>][\s\S]*?<\/item>/g) ?? []) {
-    let title = decodeEntities(pick(block.match(/<title[^>]*>([\s\S]*?)<\/title>/)))
     let url = decodeEntities(pick(block.match(/<link[^>]*>([\s\S]*?)<\/link>/))).trim() || pick(block.match(/<link[^>]*href=["']([^"']+)["']/))
     let date = pick(block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/)) || pick(block.match(/<dc:date[^>]*>([\s\S]*?)<\/dc:date>/))
-    let desc = pickInner(block.match(/<(description|content:encoded)[^>]*>([\s\S]*?)<\/(description|content:encoded)>/))
-    if (title && isHttpUrl(url)) items.push({ title, url, published: Date.parse(decodeEntities(date)) || Date.now(), summary: stripHtml(desc).slice(0, 280) })
+    add(
+      feedItem(block, url, date, [
+        pick(block.match(/<description[^>]*>([\s\S]*?)<\/description>/)),
+        pick(block.match(/<content:encoded[^>]*>([\s\S]*?)<\/content:encoded>/)),
+      ]),
+    )
   }
   for (let block of xml.match(/<entry[\s>][\s\S]*?<\/entry>/g) ?? []) {
-    let title = decodeEntities(pick(block.match(/<title[^>]*>([\s\S]*?)<\/title>/)))
-    let url = pick(block.match(/<link[^>]*href=["']([^"']+)["'][^>]*\/>/)) || pick(block.match(/<link[^>]*>([\s\S]*?)<\/link>/))
+    let links = [...block.matchAll(/<link\b[^>]*>/g)].map((m) => m[0])
+    // An entry can list its comments or an enclosure before the article itself.
+    let link = links.find((l) => !/\brel=/.test(l) || /\brel=["']alternate["']/.test(l)) ?? links[0] ?? ''
+    let url = decodeEntities(pick(link.match(/href=["']([^"']+)["']/))) || pick(block.match(/<link[^>]*>([\s\S]*?)<\/link>/))
     let date = pickInner(block.match(/<(published|updated)[^>]*>([\s\S]*?)<\/(published|updated)>/))
-    let desc =
-      pickInner(block.match(/<(summary|content)[^>]*>([\s\S]*?)<\/(summary|content)>/)) ||
-      pickInner(block.match(/<(media:description)[^>]*>([\s\S]*?)<\/(media:description)>/))
-    if (title && isHttpUrl(url)) items.push({ title, url, published: Date.parse(decodeEntities(date)) || Date.now(), summary: stripHtml(desc).slice(0, 280) })
+    add(
+      feedItem(block, url, date, [
+        pick(block.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)),
+        pick(block.match(/<content(?:\s[^>]*)?>([\s\S]*?)<\/content>/)),
+        pick(block.match(/<media:description[^>]*>([\s\S]*?)<\/media:description>/)),
+      ]),
+    )
   }
   return items
 }
 
 function slugify(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'untitled'
+  let plain = s.normalize('NFKD').replace(/\p{M}+/gu, '').normalize('NFC').toLowerCase()
+  return plain.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60).replace(/^-+|-+$/g, '') || 'untitled'
 }
 
 function dayStamp(ms: number): string {
@@ -121,6 +147,13 @@ export async function ensureSource(db: Database, p: Provider): Promise<number> {
     created_at: Date.now(),
   })) as unknown as { insertId: number }
   return Number(created.insertId)
+}
+
+/** Subscribes to a feed, or picks a paused one up again. */
+export async function subscribe(db: Database, p: Provider): Promise<number> {
+  let id = await ensureSource(db, p)
+  await db.query(sources).where({ id }).update({ active: 1 })
+  return id
 }
 
 async function ensureTag(db: Database, label: string, kind: TagKind = 'topic'): Promise<number> {
@@ -171,7 +204,74 @@ async function attachTags(
   }
 }
 
-async function ingestBody(db: Database, articleId: string, url: string): Promise<'ok' | 'blocked' | 'failed' | 'empty'> {
+const FURNITURE_AT = 3
+
+/**
+ * Drops paragraphs that also appeared in earlier articles from this source:
+ * sign-up boxes, event banners, "more stories" lists, author notes.
+ */
+export async function dropFurniture(db: Database, sourceId: number, text: string): Promise<string> {
+  let kept: string[] = []
+  let seenHere = new Set<string>()
+  for (let block of text.split('\n\n')) {
+    let hash = createHash('sha256').update(block.replace(/\s+/g, ' ').trim()).digest('base64url').slice(0, 16)
+    if (seenHere.has(hash)) continue
+    seenHere.add(hash)
+    let row = (await db.findOne(pageBlocks, { where: { source_id: sourceId, hash } })) as { seen: number } | null
+    if (row) await db.query(pageBlocks).where({ source_id: sourceId, hash }).update({ seen: row.seen + 1 })
+    else await db.create(pageBlocks, { source_id: sourceId, hash, seen: 1 })
+    if ((row?.seen ?? 0) + 1 < FURNITURE_AT) kept.push(block)
+  }
+  let out = kept.join('\n\n')
+  return out.length >= 200 ? out : text
+}
+
+function pageAuthor(html: string): string {
+  let metas = html.match(/<meta\b[^>]*(?:name|property)=["'](?:author|article:author|parsely-author|twitter:creator)["'][^>]*>/gi) ?? []
+  return stripHtml(metas.map((m) => m.match(/content=["']([^"']*)["']/i)?.[1] ?? '').join(', '))
+}
+
+const MAX_KNOWN_NAMES = 6
+
+/**
+ * Names found in an article, from its headline and text together. A name that
+ * is already in the wiki counts from its first mention; a new one has to recur.
+ */
+export function entityTags(headline: string, text: string, author = ''): Array<{ label: string; relevance: number; kind: TagKind }> {
+  let all = `${headline}\n\n${text}`
+  let found = [...deriveEntities(all, 8, headline), ...deriveVariantTags(all, headline), ...deriveVersions(all, headline)]
+    .map((e) => ({ label: e.label, relevance: e.relevance, kind: e.kind }))
+    .filter((e) => e.kind !== 'other' || !isWriter(e.label, all, author))
+  let have = new Set(found.map((e) => normLabel(e.label)))
+  let known = [...countNames(all)]
+    .filter(([name]) => name.includes(' ') && !have.has(normLabel(name)) && tagIdByNorm(normLabel(canonicalLabel(name))) && !isWriter(name, all, author))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_KNOWN_NAMES)
+    .map(([label]) => ({ label, relevance: 0.4, kind: 'other' as TagKind }))
+  return [...found, ...known]
+}
+
+/**
+ * Tags older articles that mention, in passing, a name the given articles are
+ * about, so it doesn't matter which of them was read first.
+ */
+export async function spreadNames(db: Database, ids: string[]): Promise<void> {
+  for (let { tagId, label } of newNames(ids)) {
+    for (let a of articlesMentioning(label, tagId)) {
+      if (!countNames(a.text).has(label) || isWriter(label, a.text)) continue
+      await db.create(articleTags, { article_id: a.id, tag_id: tagId, relevance: 0.4, origin: 'entity' })
+    }
+  }
+}
+
+/** Places newly read articles in the wiki: shared names first, then links. */
+export async function connect(db: Database, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  await spreadNames(db, ids)
+  await deriveLinks(db, ids, { skipGraphRefresh: true })
+}
+
+async function ingestBody(db: Database, sourceId: number, articleId: string, url: string): Promise<'ok' | 'blocked' | 'failed' | 'empty'> {
   let fetched = await fetchText(url, 15000)
   if (!fetched.ok) {
     let status: 'blocked' | 'failed' =
@@ -179,11 +279,12 @@ async function ingestBody(db: Database, articleId: string, url: string): Promise
     await db.update(articles, articleId, { fetch_status: status })
     return status
   }
-  let { text, status } = extractReadable(fetched.text)
+  let { text: raw, status } = extractReadable(fetched.text)
   if (status === 'empty') {
     await db.update(articles, articleId, { fetch_status: 'empty' })
     return 'empty'
   }
+  let text = await dropFurniture(db, sourceId, raw)
   await db.update(articles, articleId, { body_text: text, fetch_status: 'ok' })
   let headRow = (await db.findOne(articles, { where: { id: articleId } })) as { headline?: string } | null
   let headline = headRow?.headline ?? ''
@@ -191,12 +292,7 @@ async function ingestBody(db: Database, articleId: string, url: string): Promise
   for (let c of deriveClaims(text)) {
     await db.create(claims, { article_id: articleId, text: c.text, stance: c.stance, importance: c.importance, quote: c.quote })
   }
-  await attachTags(
-    db,
-    articleId,
-    [...deriveEntities(text, 8, headline), ...deriveVariantTags(text, headline), ...deriveVersions(text, headline)].map((e) => ({ label: e.label, relevance: e.relevance, kind: e.kind })),
-    'entity',
-  )
+  await attachTags(db, articleId, entityTags(headline, text, pageAuthor(fetched.text)), 'entity')
   return 'ok'
 }
 
@@ -268,7 +364,7 @@ export async function ingestItems(
     while (needBodies.length > 0) {
       let job = needBodies.shift()
       if (!job) return
-      let r = await ingestBody(db, job.id, job.url)
+      let r = await ingestBody(db, sourceId, job.id, job.url)
       if (r === 'ok') stats.bodiesOk++
       else if (r === 'blocked') stats.bodiesBlocked++
       else stats.bodiesFailed++
@@ -333,7 +429,7 @@ export async function ingestPage(
   db: Database,
   provider: Provider,
   sourceId: number,
-  page: { url: string; title?: string; published?: number; extraTags?: ExtraTag[]; html?: string; bodyText?: string; skipDateGate?: boolean; skipGraphRefresh?: boolean },
+  page: { url: string; title?: string; published?: number; extraTags?: ExtraTag[]; html?: string; bodyText?: string; author?: string; skipGraphRefresh?: boolean },
 ): Promise<{ id: string; status: string } | null> {
   let canonical = normalizeUrl(page.url)
   if (!isHttpUrl(canonical)) return null
@@ -364,8 +460,9 @@ export async function ingestPage(
     let slug = canonical.split('/').filter(Boolean).pop() ?? 'untitled'
     title = slug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 120)
   }
-  let { text, status } = preText ? { text: preText.slice(0, 12000), status: 'ok' as const } : extractReadable(html)
-  if (isJunkItem(title, text.slice(0, 280)) || status === 'empty') return null
+  let { text: raw, status } = preText ? { text: preText.slice(0, 12000), status: 'ok' as const } : extractReadable(html)
+  if (isJunkItem(title, raw.slice(0, 280)) || status === 'empty') return null
+  let text = await dropFurniture(db, sourceId, raw)
   // Unknown publish date stays null (never fake it with today).
   let published = page.published ?? extractDate(html) ?? null
   let base = `${provider.slug}-${published ? dayStamp(published).slice(0, 10) : 'undated'}-${slugify(title)}`.slice(0, 90)
@@ -388,12 +485,7 @@ export async function ingestPage(
   })
   if (html) await saveImages(db, id, html, canonical)
   await attachTags(db, id, tagTopics(title, text.slice(0, 500), provider.slug), 'rss')
-  await attachTags(
-    db,
-    id,
-    [...deriveEntities(text, 8, title), ...deriveVariantTags(text, title), ...deriveVersions(text, title)].map((e) => ({ label: e.label, relevance: e.relevance, kind: e.kind })),
-    'entity',
-  )
+  await attachTags(db, id, entityTags(title, text, page.author || pageAuthor(html)), 'entity')
   if (page.extraTags) await attachTags(db, id, page.extraTags, 'curated')
   for (let c of deriveClaims(text)) {
     await db.create(claims, { article_id: id, text: c.text, stance: c.stance, importance: c.importance, quote: c.quote })
@@ -408,9 +500,10 @@ export async function ingestPage(
 // memory, and (optionally) links only `onlyIds` — new articles still match
 // against the full corpus.
 export async function deriveLinks(db: Database, onlyIds?: string[], opts: { skipGraphRefresh?: boolean } = {}): Promise<number> {
-  let allArticles = await db.findMany(articles, {})
-  let ids = allArticles.map((a) => (a as { id: string }).id)
-  let targets = onlyIds && onlyIds.length > 0 ? onlyIds.filter((id) => ids.includes(id)) : ids
+  // Ids only: the full rows carry every article's text.
+  let ids = (await db.query(articles).select('id').all()).map((a) => a.id)
+  let known = new Set(ids)
+  let targets = onlyIds && onlyIds.length > 0 ? onlyIds.filter((id) => known.has(id)) : ids
   if (targets.length === 0) return 0
 
   // One pass: tag id → label; article → labels + origins.
@@ -492,6 +585,9 @@ export interface SourceStats {
   homepage: string
   feed_url: string | null
   ingest_mode: string
+  active: number
+  last_checked_at: number | null
+  last_error: string | null
   articleCount: number
 }
 
@@ -502,7 +598,7 @@ export async function sourceStats(db: Database): Promise<SourceStats[]> {
   let counts = await getSourceCounts(db)
   let out: SourceStats[] = []
   for (let r of rows) {
-    let s = r as { id: number; name: string; homepage: string; feed_url: string | null; ingest_mode: string }
+    let s = r as Omit<SourceStats, 'articleCount'>
     out.push({ ...s, articleCount: counts.get(s.id) ?? 0 })
   }
   return out

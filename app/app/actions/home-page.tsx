@@ -1,6 +1,7 @@
 import type { Handle } from 'remix/ui'
 import { css } from 'remix/ui'
 
+import { timeAgo } from '../utils/time.ts'
 import { routes } from '../routes.ts'
 import { Kbd, Shell, TagChip } from '../ui/shell.tsx'
 import { CommandPalette } from './public/command-palette.tsx'
@@ -19,14 +20,6 @@ function monthLabel(yyyyMm: string): string {
   // renders the previous month in US timezones.
   let m = Number(yyyyMm.slice(5, 7))
   return MONTH_SHORT[m >= 1 && m <= 12 ? m - 1 : 0]
-}
-
-function timeAgo(ms: number): string {
-  let mins = Math.max(1, Math.round((Date.now() - ms) / 60000))
-  if (mins < 60) return `${mins}m ago`
-  let hours = Math.round(mins / 60)
-  if (hours < 48) return `${hours}h ago`
-  return `${Math.round(hours / 24)}d ago`
 }
 
 export function HomePage(handle: Handle<{ stats: HomeStats; range: number; episodes: { current: WeekEpisode; last: WeekEpisode | null }; head: HeadMeta }>) {
@@ -68,9 +61,11 @@ export function HomePage(handle: Handle<{ stats: HomeStats; range: number; episo
           <Stat value={s.links} label="relations" />
           <Stat value={s.sources} label="sources" />
         </section>
-        <p mix={css({ color: 'var(--muted)', fontSize: '12.5px', marginTop: '-14px' })}>
-          fetch health: {s.fetchOk} bodies ok · {s.fetchBlocked} blocked by publishers
-        </p>
+        {s.fetchBlocked > 0 ? (
+          <p mix={css({ color: 'var(--muted)', fontSize: '12.5px', marginTop: '-14px' })}>
+            {s.fetchBlocked} {s.fetchBlocked === 1 ? 'article has' : 'articles have'} no full text, because the site blocks readers.
+          </p>
+        ) : null}
 
         <section aria-label={site.digest.homeTitle} mix={css({ marginTop: '26px' })}>
           <SectionHead title={site.digest.homeTitle} sub="the weekly digest" href={routes.week.index.href()} link="all weeks" />
@@ -112,7 +107,7 @@ export function HomePage(handle: Handle<{ stats: HomeStats; range: number; episo
                 </div>
               ))}
               {s.fresh.length === 0 ? (
-                <p mix={css({ color: 'var(--muted)' })}>Quiet stretch — nothing new in 48 hours. The hourly poll refills this.</p>
+                <p mix={css({ color: 'var(--muted)' })}>Nothing new in the last 48 hours.</p>
               ) : null}
             </div>
           </section>

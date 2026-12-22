@@ -1,116 +1,94 @@
-# Deploying rssWiki to DigitalOcean
+# Putting rssWiki on a server
 
-Target: one $6/mo droplet (1 vCPU / 1 GB — the app idles near 200 MB RSS;
-the 100 MB SQLite file is I/O-light). Docker for the app, Caddy for TLS,
-systemd for the app + the hourly poll timer.
+One small server is enough: 1 CPU, 1 GB of memory. Docker runs the app and Caddy
+in front of it provides HTTPS. These steps are for Ubuntu; allow ports 22, 80 and
+443 through the firewall and nothing else.
 
-## 0. Droplet
+## 1. Start it
 
-- Ubuntu 24.04, 1 GB RAM, enable backups ($1.20/mo — worth it).
-- Firewall: allow 22 (your IP), 80, 443. Deny everything else.
-- Create a volume `rsswiki-data` (docker named volume is enough; a DO
-  Block Volume only matters past ~25 GB — this DB grows ~1 MB/day).
-
-## 1. First deploy (run from this folder)
+On the server, with Docker installed:
 
 ```sh
-# A. Copy the repo up (or git clone — same thing).
-rsync -av --exclude node_modules --exclude tmp --exclude 'db/*.db*' --exclude .env \
-  ./ root@DROPLET:/srv/rsswiki/
-
-# B. Migrate the database (ONE time — after this the droplet owns it).
-scp db/rsswiki.db root@DROPLET:/root/rsswiki.db
-ssh root@DROPLET "docker volume create rsswiki-data && \
-  docker run --rm -v rsswiki-data:/data -v /root/rsswiki.db:/seed.db:ro \
-  node:24-bookworm-slim cp /seed.db /data/rsswiki.db"
-
-# C. Owner token: without it anyone who can reach the site can change it.
-ssh root@DROPLET "umask 077 && echo RSSWIKI_OWNER_TOKEN=\$(openssl rand -hex 32) > /etc/rsswiki.env"
-
-# D. Build + start. RSSWIKI_DOMAIN picks the folder under app/domains/.
-ssh root@DROPLET "cd /srv/rsswiki && docker build --build-arg RSSWIKI_DOMAIN=starter -t rsswiki:latest . && \
-  cp deploy/rsswiki.service deploy/rsswiki-poll.* deploy/rsswiki-drain.* /etc/systemd/system/ && \
-  systemctl daemon-reload && systemctl enable --now rsswiki.service rsswiki-poll.timer rsswiki-drain.timer"
-
-# E. TLS: install caddy, put your hostname in deploy/Caddyfile, copy it to
-# /etc/caddy/Caddyfile, `systemctl reload caddy`.
+git clone https://github.com/ckluis/rssWiki /srv/rsswiki
+cd /srv/rsswiki/app
+umask 077
+echo "RSSWIKI_OWNER_TOKEN=$(openssl rand -hex 32)" > .env
+docker compose up -d --build
 ```
 
-Later deploys are just `rsync` + `docker build` + `systemctl restart rsswiki`
-— the DB lives in the volume and is never touched. Migrations auto-apply
-on boot (same `ready()` path as local dev).
+The wiki now answers on `127.0.0.1:44199`, on that machine only. It starts again
+after a reboot, checks the feeds every hour, and keeps its database in the Docker
+volume `rsswiki_data`.
 
-## 2. What runs where
+Add HTTPS: install Caddy, put your hostname in `deploy/Caddyfile`, copy it to
+`/etc/caddy/Caddyfile` and run `systemctl reload caddy`.
 
-| Piece | How | Notes |
+Then open `/owner` on your site and enter the token from `.env`. Visitors without
+it can read summaries and suggest sources, and can't change anything.
+
+To bring a database you already have, before the first start:
+
+```sh
+docker compose create wiki
+docker compose cp rsswiki.db wiki:/data/rsswiki.db
+docker compose run --rm --no-deps --user root wiki chown node:node /data/rsswiki.db
+```
+
+## 2. Update it
+
+```sh
+cd /srv/rsswiki && git pull && cd app && docker compose up -d --build
+```
+
+Database changes are applied when it starts. The database itself stays in the volume.
+
+## 3. Back it up
+
+Everything is in one SQLite file. This makes a clean copy while the app runs:
+
+```sh
+docker compose exec wiki node -e "new (require('node:sqlite').DatabaseSync)('/data/rsswiki.db').exec(\"VACUUM INTO '/data/backup.db'\")"
+docker compose cp wiki:/data/backup.db "./rsswiki-$(date +%F).db"
+docker compose exec wiki rm /data/backup.db
+```
+
+## 4. Settings
+
+Put these in `.env`, then run `docker compose up -d` again.
+
+| Name | Unless set | What it does |
 |---|---|---|
-| App | `rsswiki.service` → container, port 44199 on loopback only | `npm start` (`NODE_ENV=production`); healthcheck hits `/` |
-| Poll | `rsswiki-poll.timer` → hourly one-shot container | Fills `ingest_queue`; no TCC nonsense on Linux |
-| Drain | `rsswiki-drain.timer` → hourly one-shot, staggered 20 min after poll | `--limit=200`; queue never waits for a human |
-| Backups | Nightly cron → `sqlite3 /data/rsswiki.db ".backup"` + ship off-box | SQLite backup is online-safe; keep 7 days |
+| `RSSWIKI_OWNER_TOKEN` | required | Whoever has it can change the wiki |
+| `RSSWIKI_UPDATE_MINUTES` | `60` | Minutes between feed checks, `0` for never |
+| `RSSWIKI_DOMAIN` | `starter` | Folder under `app/domains/`. Needs a rebuild |
+| `RSSWIKI_READER_FALLBACK` | off | `1` retries blocked pages through r.jina.ai, which then sees their addresses |
+| `RSSWIKI_ALLOW_PRIVATE_HOSTS` | off | `1` allows feeds on your own network |
+| `MCP_TOKEN` | none | For agents on other machines, see below |
 
-Nightly backup one-liner (root cron):
+Scripts can send the owner token as `Authorization: Bearer <token>`.
 
-```sh
-0 3 * * * docker run --rm -v rsswiki-data:/data:ro -v /root/backups:/out node:24-bookworm-slim sh -c "node -e \"new (require('node:sqlite').DatabaseSync)('/data/rsswiki.db',{readOnly:true}).exec(\\\"VACUUM INTO '/out/rsswiki-\$(date +\%F).db'\\\")\"" && find /root/backups -mtime +7 -delete
-```
-
-## 3. Environment
-
-| Var | Value in container | Notes |
-|---|---|---|
-| `NODE_ENV` | `production` | Asset pipeline serves minified, no watch |
-| `PORT` | `44199` | Loopback-bound by the unit file; Caddy terminates TLS |
-| `RSSWIKI_DOMAIN` | set by the image build | Folder under `app/domains/` |
-| `RSSWIKI_DB` | `/data/rsswiki.db` | The volume — the only stateful path |
-| `RSSWIKI_OWNER_TOKEN` | `<hex>` (required) | Gates every mutation (sources, queue, ingest, suggestions review). The server refuses to listen beyond the container without it |
-| `HOST` | `0.0.0.0` (set by the image) | Default elsewhere is `127.0.0.1` |
-| `RSSWIKI_READER_FALLBACK` | unset | `1` retries blocked pages through r.jina.ai, which sees their addresses |
-| `ANTHROPIC_API_KEY` | unset | Nothing needs it (see Costs) |
-
-Owner access: with the token set, browsers unlock at `/owner` (token form sets a one-year HttpOnly cookie); scripts use `Authorization: Bearer` or `x-owner-token`. Generate with `openssl rand -hex 32`; keep it in `/etc/rsswiki.env`, and make it differ from `MCP_TOKEN`.
-
-Public suggestion loop: anyone may POST a URL to `/sources/suggest` (shape-checked only, never fetched, one per minute). A fresh session runs `source_pending` → `source_evaluate` over MCP: approved suggestions become subscriptions on the next poll; rejected ones keep their reason. Owner review buttons on `/sources` run the identical evaluation.
-
-## 4. Remote driving (MCP over HTTPS — your subscription, zero API spend)
-
-The server runs only deterministic code (ingest, search, queue). Your agent
-reads and drives it from anywhere over Streamable HTTP MCP.
-
-Setup (on the droplet):
+## 5. Let an agent read it from elsewhere
 
 ```sh
-# A. Secret for the bearer token (server refuses to start without it).
-openssl rand -hex 32 > /etc/rsswiki-mcp.env
-# file must read: MCP_TRANSPORT=http / MCP_PORT=44200 / MCP_TOKEN=<hex> /
-#   RSSWIKI_DB=/data/rsswiki.db  (one VAR=val per line)
-chmod 600 /etc/rsswiki-mcp.env
-
-# B. Start it.
-cp deploy/rsswiki-mcp.service /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now rsswiki-mcp.service
-# Caddy already routes /mcp* (see deploy/Caddyfile).
+echo "MCP_TOKEN=$(openssl rand -hex 32)" >> .env
+docker compose --profile mcp up -d
 ```
 
-On your machine (`~/.config/opencode/opencode.json`):
+The Caddyfile already sends `/mcp` there. Point your agent at it:
 
 ```json
 { "mcp": { "rsswiki": {
   "type": "remote",
   "url": "https://wiki.example.com/mcp",
-  "oauth": false,
-  "headers": { "Authorization": "Bearer <same hex>" }
+  "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
 } } }
 ```
 
-Then: `queue_status` to see the backlog, `queue_process` to drain it,
-`wiki_search` / `wiki_topic` to read — from a café, with the droplet doing
-nothing but SQLite. Stateless transport: reconnects and parallel clients
-are safe (verified: repeated `initialize` calls succeed). If the token ever
-leaks, rotate `/etc/rsswiki-mcp.env` and `systemctl restart rsswiki-mcp`.
+This token lets an agent read everything, read the queue and review suggested
+sources. Use a different one from the owner token.
 
-## 5. Costs
+## Costs
 
-The pipeline is rule-based and calls no paid API. The one optional exception is
-`app/scripts/generate-definitions.ts`, which writes topic definitions with a
-language model and stays a dry run until you set `ANTHROPIC_API_KEY`.
+Nothing here calls a paid service. The one exception is optional:
+`app/scripts/generate-definitions.ts` writes topic definitions with a language
+model, and only does so when you set `ANTHROPIC_API_KEY` and run it.

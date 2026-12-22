@@ -167,7 +167,7 @@ server.tool(
 
 server.tool(
   'queue_status',
-  'Ingest work queue: counts by status plus the oldest pending items. The hourly poller fills it; drain with queue_process.',
+  'Ingest work queue: counts by status plus the oldest pending items. Feed checks fill it and the server reads it on its own; queue_process reads some right away.',
   { limit: z.number().min(1).max(25).default(10) },
   async ({ limit }) => {
     let stats = await queueStats(db)

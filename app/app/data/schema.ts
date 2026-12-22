@@ -19,6 +19,10 @@ export const sources = table({
     ingest_mode: c.text().notNull().default('feeds'),
     reliability: c.decimal(3, 2),
     created_at: c.integer().notNull(),
+    // 0 = paused: kept with its articles, no longer checked
+    active: c.integer().notNull().default(1),
+    last_checked_at: c.integer().nullable(),
+    last_error: c.text().nullable(),
   },
 })
 
@@ -127,9 +131,8 @@ export const statsCache = table({
   primaryKey: ['key'],
 })
 
-// Split-pipeline work queue: poll-feeds.ts discovers URLs here (cheap, no
-// bodies); process-queue.ts / MCP queue_process drains them (expensive:
-// fetch + entities + claims). Canonical dedupe at enqueue time.
+// Work queue: checkFeeds puts new links here (cheap), processQueue reads them
+// (fetch, entities, claims). Canonical dedupe at enqueue time.
 export const ingestQueue = table({
   name: 'ingest_queue',
   columns: {
@@ -143,7 +146,20 @@ export const ingestQueue = table({
     last_error: c.text(),
     discovered_at: c.integer().notNull(),
     processed_at: c.integer(),
+    published_at: c.integer(),
+    // the feed's own text, used when the page can't be read
+    feed_text: c.text(),
   },
+})
+
+export const pageBlocks = table({
+  name: 'page_blocks',
+  columns: {
+    source_id: c.integer().notNull().references('sources', 'id'),
+    hash: c.text().notNull(),
+    seen: c.integer().notNull().default(1),
+  },
+  primaryKey: ['source_id', 'hash'],
 })
 
 export const weekDigests = table({

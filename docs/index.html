@@ -109,7 +109,7 @@ footer.band{padding-block:24px}
 <div class="demo">
 <section class="read" aria-label="Article">
 <div class="bar"><span id="where">Article 1 of 7</span><button id="own">Use my text</button><button id="next">Next article</button></div>
-<textarea id="mine" hidden aria-label="Your text" placeholder="Paste an article here. Names need to appear at least twice."></textarea>
+<textarea id="mine" hidden aria-label="Your text" placeholder="Paste an article here. A new name has to appear at least twice."></textarea>
 <h3 id="title"></h3><div id="body"></div>
 </section>
 <section class="wiki" aria-label="Wiki">
@@ -136,8 +136,8 @@ footer.band{padding-block:24px}
 <section class="band tint" id="how"><div class="in">
 <h2>Four steps, every hour</h2>
 <ol class="steps">
-<li><h3>Check the feeds</h3><p>New links from RSS, Atom, YouTube and Reddit feeds join a queue. Links it has already seen are skipped.</p></li>
-<li><h3>Read the articles</h3><p>Each page is fetched and reduced to its text. Pages that fail are marked, and the rest carry on.</p></li>
+<li><h3>Check the feeds</h3><p>New links from RSS, Atom, YouTube and Reddit feeds join a queue. A feed that stops working is marked, and the rest carry on.</p></li>
+<li><h3>Read the articles</h3><p>Each page is fetched and reduced to its text. If a site blocks it, the text in the feed is used.</p></li>
 <li><h3>Pull out names</h3><p>Fixed rules find names and statements. A name becomes a topic when <b>a second article</b> mentions it.</p></li>
 <li><h3>Link it all up</h3><p>Articles that share rare topics are connected. Everything is stored in <b>one SQLite file</b> you own.</p></li>
 </ol>
@@ -150,13 +150,13 @@ footer.band{padding-block:24px}
 </div></section>
 
 <section class="band tint" id="run"><div class="in half">
-<div><h2>Run it</h2><p class="lead">You need Node 24.3 or newer. Then open localhost:44100 and add a feed.</p>
+<div><h2>Run it</h2><p class="lead">You need Node 24.3 or newer. Then open localhost:44100, go to Sources and paste the address of a site you follow.</p>
 <pre>git clone https://github.com/ckluis/rssWiki
 cd rssWiki/app
 npm install
 cp .env.example .env
 npm run dev</pre>
-<p class="lead">Two scripts, <code>poll-hourly.sh</code> and <code>drain-hourly.sh</code>, keep it up to date. The <a href="https://github.com/ckluis/rssWiki/blob/main/app/DEPLOY.md">deploy guide</a> covers running them on a small server.</p></div>
+<p class="lead">While it runs, it checks your feeds every hour. The <a href="https://github.com/ckluis/rssWiki/blob/main/app/DEPLOY.md">deploy guide</a> covers putting it on a small server with Docker.</p></div>
 <div><h2>Point it at your subject</h2><p class="lead">A subject is one folder. Copy the starter to set the feeds, the wording and any names you want grouped.</p>
 <pre>cp -r app/domains/starter app/domains/gardens
 
@@ -175,7 +175,7 @@ feeds: [{
 <h2>Good to know before you start</h2>
 <ul class="points half" style="gap:0 56px">
 <li><b>Statements are quotes, not facts</b><span>They are sentences lifted from the article. Nothing checks whether they're true.</span></li>
-<li><b>It works best in English</b><span>Names are found by capital letters and repetition, so other languages give weaker results.</span></li>
+<li><b>It needs capital letters</b><span>That is how it spots names. English, French, Spanish, Dutch and Russian work, German less well. For Chinese or Japanese you list the names yourself.</span></li>
 <li><b>Some noise gets through</b><span>Rules sometimes pick up a byline or a common word. Spelling variants of one name can be merged in your subject folder.</span></li>
 <li><b>It's built for one person</b><span>There is one owner. If you put it online, visitors see summaries and links, and only you see the full text.</span></li>
 </ul>
@@ -197,10 +197,13 @@ const samples=[
 const tools=[['wiki_search','Search topics and full text'],['wiki_article','Read one article with its statements'],['wiki_topics','List topics by coverage'],['wiki_topic','Open one topic page'],['wiki_sources','List the sources you follow'],['wiki_recent','See the newest articles'],['queue_status','Check what is waiting to be read'],['queue_process','Read the next articles in the queue'],['source_pending','List sources waiting for review'],['source_evaluate','Check a suggested source and add it if it passes']]
 const $=id=>document.getElementById(id)
 const esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
-const run=(t,text)=>({t,text,names:rssWiki.deriveEntities(t+'\n'+text,8,t).map(e=>e.label),claims:rssWiki.deriveClaims(text,3).map(c=>c.text)})
+const run=(t,text)=>({t,text,names:rssWiki.deriveEntities(t+'\n\n'+text,8,t).map(e=>e.label),told:rssWiki.countNames(t+'\n\n'+text),claims:rssWiki.deriveClaims(text,3).map(c=>c.text)})
 const base=samples.map(s=>({...run(s.t,s.b.join(' ')),b:s.b,src:s.src}))
 let at=0,own=false,pick='',mine=null
-const all=()=>mine?[...base,mine]:base
+// A name one article is about also counts where others only mention it.
+const all=()=>{const list=mine?[...base,mine]:base,known=new Set(list.flatMap(x=>x.main||(x.main=x.names)).filter(n=>n.includes(' ')))
+  for(const x of list)x.names=[...new Set([...x.main,...[...known].filter(n=>x.told.has(n))])]
+  return list}
 function draw(){
   const list=all(),a=own?(mine||{t:'',b:[],names:[],claims:[]}):base[at]
   const seen=new Map();list.forEach((x,i)=>x.names.forEach(n=>seen.set(n,[...(seen.get(n)||[]),i])))
@@ -215,7 +218,7 @@ function draw(){
   $('body').innerHTML=a.b.map(p=>`<p>${re?esc(p).replace(re,m=>`<mark${m===esc(pick)?' class="hot"':''}>${m}</mark>`):esc(p)}</p>`).join('')
   $('topics').innerHTML=topics.map(([n,on])=>`<li><button data-n="${esc(n)}" aria-pressed="${n===pick}">${esc(n)}<span class="dots" role="img" aria-label="${on.length} of ${list.length} articles">${list.map((_,i)=>`<i class="${on.includes(i)?'on':''}${i===now?' now':''}"></i>`).join('')}</span></button></li>`).join('')
   const lone=a.names.filter(n=>seen.get(n).length<2)
-  $('lone').textContent=lone.length?`Waiting for a second article: ${lone.join(', ')}`:''
+  $('lone').textContent=lone.length?`Only in this article so far: ${lone.join(', ')}`:''
   $('claims').innerHTML=a.claims.map(c=>`<li>${esc(c)}</li>`).join('')||'<li>None yet.</li>'
 }
 $('next').onclick=()=>{at=(at+1)%base.length;draw()}

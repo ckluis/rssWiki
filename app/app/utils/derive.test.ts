@@ -2,7 +2,7 @@ import * as assert from 'remix/assert'
 import { describe, it } from 'remix/test'
 
 import { domain } from '../domain/index.ts'
-import { deriveClaims, deriveEntities, deriveSummary, extractReadable, isJunkItem, isUnambiguousMerge, levenshtein, normLabel, splitSentences, tagTopics, topicRelations } from './derive.ts'
+import { deriveClaims, deriveEntities, deriveSummary, extractReadable, isJunkItem, isUnambiguousMerge, isWriter, levenshtein, mineNames, normLabel, splitSentences, tagTopics, topicRelations } from './derive.ts'
 
 describe('derive', () => {
   it('filters junk items', () => {
@@ -84,5 +84,35 @@ describe('derive', () => {
   it('merges only unambiguous near-duplicates', () => {
     assert.equal(levenshtein('kitten', 'sitting'), 3)
     assert.equal(isUnambiguousMerge('Tensor Cores', 'Tensor Core'), true)
+  })
+})
+
+describe('names in other languages', () => {
+  let names = (text: string) => [...mineNames(text).keys()].sort()
+
+  it('drops the article or preposition that opens a sentence', () => {
+    assert.deepEqual(names('El Puerto de Vigo compra barcos. Dijo el director que el Puerto de Vigo crece. Según María Castro, es bueno. Lo confirma ahora también en la radio María Castro.'), ['María Castro', 'Puerto de Vigo'])
+    assert.deepEqual(names('El Salvador vota hoy. Muchos en El Salvador esperan cambios.'), ['El Salvador'])
+  })
+
+  it('leaves out ordinary German nouns', () => {
+    let text = 'Die Batterie von Siemens hält lange. Siemens liefert die Batterie im Sommer. Die Stadt zahlt, und die Stadt freut sich auf die Batterie. Nach Angaben von Angela Brandt ist die Batterie gut. Der Preis ist hoch, sagt Angela Brandt. Mehr will Siemens nicht sagen.'
+    assert.deepEqual(names(text), ['Angela Brandt', 'Siemens'])
+  })
+
+  it('reads Cyrillic names and splits sentences in Russian and Japanese', () => {
+    assert.deepEqual(names('Новый паром для города купила Анна Иванова. Вчера вечером на пристани Анна Иванова рассказала об этом.'), ['Анна Иванова'])
+    assert.equal(splitSentences('東京港は電気フェリーを二隻購入した。東京港によると三月に到着する。').length, 2)
+    assert.equal(splitSentences('Компания купила два больших парома в этом году. Первые паромы придут в марте следующего года.').length, 2)
+  })
+})
+
+describe('writers', () => {
+  it('knows a byline, a bio and an author tag from a subject', () => {
+    assert.equal(isWriter('Ana Ruiz', 'Boats are here.\n\nAna Ruiz is a senior reporter at the Log.'), true)
+    assert.equal(isWriter('De Chant', 'Boats are here.\n\nTim De Chant is a senior reporter at the Log.'), true)
+    assert.equal(isWriter('Ana Ruiz', 'By Ana Ruiz\n\nBoats are here.'), true)
+    assert.equal(isWriter('Ana Ruiz', 'Boats are here.', 'Ana Ruiz'), true)
+    assert.equal(isWriter('Ana Ruiz', 'Ana Ruiz is the mayor. She welcomed the boats.'), false)
   })
 })

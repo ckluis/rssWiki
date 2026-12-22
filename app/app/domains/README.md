@@ -19,7 +19,7 @@ every field.
 You don't have to list any names: people, companies and products that recur in
 an article are found on their own, and become topics once a second article
 mentions them. Add to `gazetteer` when you want a name to have a kind, an
-alias or a parent.
+alias or a parent. Then run `npm run rederive` to apply it to articles already read.
 
 A database belongs to the domain that created it. Use one `RSSWIKI_DB` per
 domain.

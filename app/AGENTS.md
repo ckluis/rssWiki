@@ -9,6 +9,7 @@ npm i
 npm run dev
 npm run hmr
 npm run start
+npm run update      # check feeds and read new articles once
 npm test
 npm run typecheck
 ```
@@ -33,6 +34,7 @@ Refer to ./.agents/skills/remix/SKILL.md
 - `app/data/` holds the schema, queries, ingest, queue and digest code
 - `app/utils/derive.ts` turns article text into entities, claims and topics
 - `app/mcp/server.ts` is the MCP server; `app/scripts/` holds command-line jobs
+- `app/updater.ts` runs `app/data/update.ts` in its own process on a timer (see `app/data/QUEUE.md`)
 - `app/routes.ts` defines the shared route contract used by server and browser modules for type-safe hrefs
 - `app/router.ts` wires routes to route handlers and installs the standard Remix UI renderer used by actions
 - `app/assets.ts` owns the server-side asset pipeline used by the asset route and render middleware
