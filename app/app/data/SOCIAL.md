@@ -1,10 +1,8 @@
-# Theme 9 — Social/video, RSS-based only
+# Social and video, through feeds only
 
 No social SDKs, no API keys, no scrapers. Everything here is plain RSS/Atom
-over HTTPS, ingested through the standard `ingestItems` path
-(`ingest_mode = 'feeds'`), so videos/posts are ordinary articles: they render
-on `/wiki`, `/topics/*`, and `/search` with no special-casing and land on the
-shared medium tags `video` / `discussion` when no content rule fires (`sourceTopics` in the domain).
+over HTTPS, read like any other source, so videos and posts are ordinary
+articles.
 
 ## Adding feeds
 
@@ -14,19 +12,10 @@ List them in the domain's `socialFeeds`:
 - Reddit: `https://www.reddit.com/r/<name>/new/.rss`, no login. Reddit may
   answer 404 or 429 to servers.
 
-Reddit rate-limits aggressively: back-to-back requests returned HTTP 429 and
-succeeded after 20–60 s pauses. The ingest script reads feeds one at a time
-and tolerates per-feed FAILs (logged, run continues); re-running picks up
-whatever was throttled. 
-
-Run: `node --import remix/node-tsx app/scripts/ingest-social.ts [--limit 10] [--with-bodies]`
-
-- Default is metadata-only (`--limit 10` per feed): feed title/summary become
-  the article; no body fetch (YouTube watch pages are JS shells, Reddit post
-  bodies add little over the `.rss` excerpt). `--with-bodies` opts into body
-  fetch via the standard path.
-- Canonical URL dedupe (`url_canonical` = video/post URL) makes re-runs
-  no-ops. One `refreshGraphCache()` per run (bulk pattern, Theme 6).
+They are checked with all the other feeds. YouTube pages need JavaScript and Reddit
+often blocks servers, so the text in the feed becomes the article. When a feed
+answers 429, it is tried once more after ten seconds and then again at the next
+update.
 
 ## Parser notes (fixed while verifying, all covered by `app/data/social.test.ts`)
 

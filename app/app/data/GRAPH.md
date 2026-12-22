@@ -52,9 +52,7 @@ Caps (`COOCCUR_GLOBAL_CAP=200`, `COOCCUR_PER_TAG_CAP=40`, `MONTH_CAP=24`,
   must not fail an ingest).
 - **Bulk scripts use the bulk pattern**: per-item calls pass
   `skipGraphRefresh: true`, the script does one final `refreshGraphCache()`
-  (`seed-feeds`, ``, `backfill-archives`,
-  `backfill-versions`, `rederive-entities`, `redecode`, `curate-topics`,
-  `generate-definitions`). `--skip-graph-refresh` skips even the final
+  (`update`, `rederive-entities`, `generate-definitions`). `--skip-graph-refresh` skips even the final
   refresh for orchestrated runs where the caller refreshes once at the end.
 - **Stale-while-recompute**: readers always serve the last good blob; the
   `home` key is the exception — refresh *invalidates* it (DELETE) because it

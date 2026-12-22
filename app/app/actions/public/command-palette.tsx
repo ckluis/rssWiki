@@ -330,7 +330,7 @@ export const CommandPalette = clientEntry(
         (json) => ({
           kind: 'site',
           headline: `Site queued — +${String(json.enqueued ?? 0)} pages`,
-          detail: 'Background drain fetches bodies and derives the wiki. Track it in Sources.',
+          detail: 'Its articles are read in the background. Follow along in Sources.',
           href: routes.sources.index.href(),
         }),
       )

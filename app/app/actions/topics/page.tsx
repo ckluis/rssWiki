@@ -229,19 +229,20 @@ export function TopicShowPage(handle: Handle<{ topic: TopicPage; title: string; 
         </p>
         {TopicPanel && t.domainInfo ? <TopicPanel topic={t} /> : null}
         <HierarchyRow label="Broader" items={t.broader} />
-        <div mix={css({ fontSize: '13.5px', margin: '4px 0' })}>
-          <span mix={css({ color: 'var(--muted)' })}>Narrower: </span>
-          {t.narrower.length === 0 ? <span mix={css({ color: 'var(--muted)' })}>—</span> : null}
-          {t.narrower.map((n, i) => (
-            <span key={n.label}>
-              {i > 0 ? ' · ' : ''}
-              <a href={routes.topics.show.href({ tag: n.label })} mix={css({ color: 'var(--ink)' })}>
-                {n.label}
-              </a>{' '}
-              <span mix={css({ color: 'var(--accent)', fontSize: '12.5px' })}>×{n.count}</span>
-            </span>
-          ))}
-        </div>
+        {t.narrower.length > 0 ? (
+          <div mix={css({ fontSize: '13.5px', margin: '4px 0' })}>
+            <span mix={css({ color: 'var(--muted)' })}>Narrower: </span>
+            {t.narrower.map((n, i) => (
+              <span key={n.label}>
+                {i > 0 ? ' · ' : ''}
+                <a href={routes.topics.show.href({ tag: n.label })} mix={css({ color: 'var(--ink)' })}>
+                  {n.label}
+                </a>{' '}
+                <span mix={css({ color: 'var(--accent)', fontSize: '12.5px' })}>×{n.count}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
         {t.similar.length > 0 ? (
           <div mix={css({ fontSize: '13.5px', margin: '4px 0' })}>
             <span mix={css({ color: 'var(--muted)' })}>Similar: </span>

@@ -1,28 +1,18 @@
-// Re-derive entity/version tags over STORED body_text. No network, no LLM.
+// Finds the names again in every stored article, after a change to the rules or
+// to the domain's vocabulary. No network. Then merges aliases, drops unused
+// names and writes a report to tmp/tag-gardening.md.
 //
-// Generalizes backfill-versions.ts: full entity re-derivation (gazetteer +
-// versions + family tags) with the current derive.ts rules, then junk pruning,
-// alias/canonical merges, and a tag-gardening report.
-//
-// Resume-safe: progress lives in tmp/rederive-entities.progress.json keyed by
-// GAZETTEER_VERSION — processed articles are skipped unless --force.
-//
-//   node --import remix/node-tsx app/scripts/rederive-entities.ts [--force] [--limit N] [--dry-run] [--skip-graph-refresh]
-//
-// backfill-versions.ts is left untouched (older versions-only pass; still works).
+//   npm run rederive -- [--limit N] [--dry-run]
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { and } from 'remix/data-table/operators'
 
 import { db, ready } from '../data/db.ts'
 import { articles, articleTags, tags } from '../data/schema.ts'
-import { domain } from '../domain/index.ts'
+import { entityTags, spreadNames } from '../data/ingest.ts'
 import { cliSkipsGraphRefresh, refreshGraphCache } from '../data/graph-cache.ts'
 import {
   canonicalLabel,
-  deriveEntities,
-  deriveVariantTags,
-  deriveVersions,
   GAZETTEER_VERSION,
   gazetteerEntries,
   isVersionedLabel,
@@ -30,30 +20,7 @@ import {
   normLabel,
 } from '../utils/derive.ts'
 
-const PROGRESS_PATH = './tmp/rederive-entities.progress.json'
 const REPORT_PATH = './tmp/tag-gardening.md'
-
-interface Progress {
-  version: number
-  done: string[]
-}
-
-function loadProgress(force: boolean): Set<string> {
-  if (force) return new Set()
-  try {
-    if (!existsSync(PROGRESS_PATH)) return new Set()
-    let p = JSON.parse(readFileSync(PROGRESS_PATH, 'utf8')) as Progress
-    if (p.version !== GAZETTEER_VERSION) return new Set()
-    return new Set(p.done)
-  } catch {
-    return new Set()
-  }
-}
-
-function saveProgress(done: Set<string>) {
-  mkdirSync('./tmp', { recursive: true })
-  writeFileSync(PROGRESS_PATH, JSON.stringify({ version: GAZETTEER_VERSION, done: [...done] }))
-}
 
 type TagRow = { id: number; pref_label: string; kind: string }
 interface RelRow {
@@ -65,13 +32,11 @@ interface RelRow {
 
 async function main() {
   let args = process.argv.slice(2)
-  let force = args.includes('--force')
   let dryRun = args.includes('--dry-run')
   let limitIdx = args.indexOf('--limit')
   let limit = limitIdx >= 0 ? Number(args[limitIdx + 1]) || 0 : 0
 
   await ready()
-  let done = loadProgress(force)
 
   // --- preload everything (one scan each; no per-row N+1) ---
   let tagRows = (await db.findMany(tags, {})) as unknown as TagRow[]
@@ -144,14 +109,12 @@ async function main() {
 
   // --- 1. re-derive entity/version assignments over stored bodies ---
   let withBodies = articleRows.filter((a) => (a.body_text ?? '').length > 0)
-  let fresh = withBodies.filter((a) => !done.has(a.id))
-  let todo = limit > 0 ? fresh.slice(0, limit) : fresh
-  console.log(`articles with bodies: ${withBodies.length}, skipped (done): ${withBodies.length - fresh.length}, to process: ${todo.length}`)
+  let todo = limit > 0 ? withBodies.slice(0, limit) : withBodies
+  console.log(`articles with bodies: ${withBodies.length}, to process: ${todo.length}`)
 
   let rederived = 0
   let attached = 0
   for (let [i, a] of todo.entries()) {
-    let text = `${a.headline}\n\n${a.body_text ?? ''}`
     if (!dryRun) {
       await db.deleteMany(articleTags, { where: and({ article_id: a.id }, { origin: 'entity' }) })
       // Mirror the delete in memory: drop entity-origin rows for this article.
@@ -180,31 +143,16 @@ async function main() {
         originByArticle.set(a.id, new Map([...origins.entries()].filter(([, o]) => o !== 'entity')))
       }
     }
-    for (let e of deriveEntities(text, 8, a.headline)) {
+    for (let e of entityTags(a.headline, a.body_text ?? '')) {
       let tagId = await ensureTag(e.label, e.kind)
       if (await attach(a.id, tagId, e.relevance, 'entity')) attached++
     }
-    // Named-variant expansion (Owner → Family → Variant): the gazetteer
-    // emits the family per span ("Leaf-5 Pro" → Pro); this adds the
-    // qualified variant tag alongside it.
-    for (let e of deriveVariantTags(text, a.headline)) {
-      let tagId = await ensureTag(e.label, e.kind)
-      if (await attach(a.id, tagId, e.relevance, 'entity')) attached++
-    }
-    for (let v of deriveVersions(text, a.headline)) {
-      let tagId = await ensureTag(v.label, domain.vocabulary.familyKind)
-      if (await attach(a.id, tagId, v.relevance, 'entity')) attached++
-      let famId = await ensureTag(v.family, domain.vocabulary.familyKind)
-      if (await attach(a.id, famId, 0.55, 'entity')) attached++
-    }
-    done.add(a.id)
     rederived++
     if ((i + 1) % 500 === 0) {
       console.log(`  …${i + 1}/${todo.length} (attached ${attached})`)
-      if (!dryRun) saveProgress(done)
     }
   }
-  if (!dryRun) saveProgress(done)
+  if (!dryRun) await spreadNames(db, todo.map((a) => a.id))
   console.log(`re-derived ${rederived} articles, attached ${attached} entity assignments`)
 
   // --- 2. rekindle: gazetteer kinds + version kinds win over stale 'other' ---
@@ -316,7 +264,7 @@ async function main() {
       `| other-kind assignments | ${before.other} | ${after.other} |`,
       `| other-share | ${before.share.toFixed(4)} | ${after.share.toFixed(4)} |`,
       '',
-      `Articles re-derived this run: ${rederived} (resume-safe via tmp/rederive-entities.progress.json).`,
+      `Articles re-derived this run: ${rederived}.`,
       `Entity assignments attached: ${attached}. Tags rekindled to gazetteer/version kinds: ${rekindled}.`,
       '',
       '## Alias merges applied',

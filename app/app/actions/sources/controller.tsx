@@ -1,27 +1,18 @@
 import { createController } from 'remix/router'
-import * as s from 'remix/data-schema'
-import * as f from 'remix/data-schema/form-data'
 import { redirect } from 'remix/response/redirect'
 
 import { databaseContext } from '../../middleware/database.ts'
 import { denyUnlessOwner, isOwnerRequest } from '../../middleware/owner.ts'
 import { routes } from '../../routes.ts'
 import { sources, sourceSuggestions } from '../../data/schema.ts'
-import { createSource } from '../../data/queries.ts'
-import { deriveLinks, ingestItems, parseFeed, sourceStats } from '../../data/ingest.ts'
+import { connect, ingestItems, normalizeUrl, parseFeed, sourceStats, subscribe } from '../../data/ingest.ts'
 import { evaluateAndEnact } from '../../data/source-eval.ts'
 import { fetchText, validateUrl } from '../../data/fetch.ts'
 import { queueStats } from '../../data/queue.ts'
-import { isHttpUrl } from '../../utils/html.ts'
+import { discover } from '../../data/discover.ts'
+import { runUpdate } from '../../updater.ts'
 import { SourcesPage } from './page.tsx'
 import type { Database } from 'remix/data-table'
-
-let sourceSchema = f.object({
-  name: f.field(s.string()),
-  homepage: f.field(s.string()),
-  feedUrl: f.field(s.optional(s.string())),
-  ingestMode: f.field(s.union([s.literal('page'), s.literal('site'), s.literal('feeds')])),
-})
 
 export interface SuggestionRow {
   id: number
@@ -90,20 +81,20 @@ export default createController(routes.sources, {
       if (denied) return denied
       let db = context.get(databaseContext)
       if (!db) throw new Error('database missing from request context')
-      let parsed = s.parseSafe(sourceSchema, context.get(FormData))
-      if (!parsed.success) {
-        return sourcesView(db, context, "Check the submission — something didn't validate.", 400)
+      let url = (context.get(FormData)?.get('url')?.toString() ?? '').trim()
+      let valid = validateUrl(/^https?:\/\//i.test(url) ? url : `https://${url}`)
+      if ('error' in valid) return sourcesView(db, context, `That address doesn't work here: ${valid.error}.`, 400)
+      let found = await discover(valid.url)
+      let feed = found.feeds[0]
+      if (!feed) {
+        return sourcesView(db, context, 'No feed found there. Paste the address into ⌘K to add just that page, or the whole site.', 400)
       }
-      if (!isHttpUrl(parsed.value.homepage) || (parsed.value.feedUrl && !isHttpUrl(parsed.value.feedUrl))) {
-        return sourcesView(db, context, 'Homepage and feed must be http(s) links.', 400)
-      }
-      await createSource(db, {
-        name: parsed.value.name,
-        homepage: parsed.value.homepage,
-        feedUrl: parsed.value.feedUrl || undefined,
-        ingestMode: parsed.value.ingestMode as 'page' | 'site' | 'feeds',
-      })
-      return redirect(routes.sources.index.href(), 303)
+      let name = feed.title || found.title || new URL(valid.url).hostname.replace(/^www\./, '')
+      let homepage = new URL(valid.url).origin
+      let id = await subscribe(db, { slug: 'feed', name, homepage, feedUrl: feed.url, mode: 'feeds' })
+      await db.query(sources).where({ id }).update({ last_checked_at: null })
+      runUpdate()
+      return sourcesView(db, context, `Added ${name}. Its ${feed.count} articles are being read now and will show up over the next few minutes.`)
     },
     // Public suggestion intake: shape-check, dedupe, store pending.
     async suggest(context) {
@@ -123,17 +114,11 @@ export default createController(routes.sources, {
       if (existing.filter((r) => r.status === 'pending').length >= SUGGEST_PENDING_CAP) {
         return sourcesView(db, context, 'The review queue is full — try again later.', 429)
       }
-      let dupes = (await db.findMany(sources, {})) as Array<{ homepage: string }>
-      let host = new URL(valid.url).hostname.replace(/^www\./, '')
-      let dupe = dupes.some((d) => {
-        try {
-          return new URL(d.homepage).hostname.replace(/^www\./, '') === host
-        } catch {
-          return false
-        }
-      })
+      let dupes = (await db.findMany(sources, {})) as Array<{ homepage: string; feed_url: string | null }>
+      let same = (a: string | null) => a !== null && normalizeUrl(a) === normalizeUrl(valid.url)
+      let dupe = dupes.some((d) => same(d.feed_url) || same(d.homepage))
       if (dupe) {
-        return sourcesView(db, context, 'Already subscribed under a nearby URL.', 400)
+        return sourcesView(db, context, 'Already subscribed.', 400)
       }
       if (Date.now() - lastSuggestAt < SUGGEST_COOLDOWN_MS) {
         return sourcesView(db, context, 'Easy — one suggestion per minute.', 429)
@@ -178,11 +163,11 @@ export default createController(routes.sources, {
       if (!row) return new Response('Not Found', { status: 404 })
       let src = row as { id: number; name: string; homepage: string; feed_url: string | null; ingest_mode: string }
       if (!src.feed_url) {
-        return sourcesView(db, context, `${src.name} has no feed — site-mode sources need the browser reader pass.`, 400)
+        return sourcesView(db, context, `${src.name} has no feed — so there is nothing to check.`, 400)
       }
       let fetched = await fetchText(src.feed_url)
       if (!fetched.ok) {
-        return sourcesView(db, context, `${src.name}: feed fetch failed (HTTP ${fetched.status}).`, 400)
+        return sourcesView(db, context, `${src.name}: ${fetched.status ? `the feed answered HTTP ${fetched.status}` : 'the feed could not be reached'}.`, 400)
       }
       let stats = await ingestItems(
         db,
@@ -191,34 +176,28 @@ export default createController(routes.sources, {
         parseFeed(fetched.text).slice(0, 10),
         { withBodies: true, bodyConcurrency: 3 },
       )
-      await deriveLinks(db, stats.ids, { skipGraphRefresh: true })
+      await connect(db, stats.ids)
       return sourcesView(db, context, `${src.name}: +${stats.added} articles, ${stats.skippedJunk} junk skipped, bodies ok/blocked=${stats.bodiesOk}/${stats.bodiesBlocked}.`)
     },
-    // Settings edit: rename / feed URL / mode, from the per-source <details> editor.
-    async update(context) {
-      let denied = denyUnlessOwner(context.request)
-      if (denied) return denied
-      let db = context.get(databaseContext)
-      if (!db) throw new Error('database missing from request context')
-      let id = Number(context.params.id)
-      let row = await db.findOne(sources, { where: { id } })
-      if (!row) return new Response('Not Found', { status: 404 })
-      let fd = context.get(FormData)
-      let name = (fd?.get('name')?.toString() ?? '').trim()
-      let feedUrl = (fd?.get('feedUrl')?.toString() ?? '').trim()
-      let ingestMode = (fd?.get('ingestMode')?.toString() ?? '').trim()
-      if (!name) {
-        return sourcesView(db, context, 'Name cannot be empty.', 400)
-      }
-      if (ingestMode && ingestMode !== 'page' && ingestMode !== 'site' && ingestMode !== 'feeds') {
-        return sourcesView(db, context, 'Unknown ingest mode.', 400)
-      }
-      await db.query(sources).where({ id }).update({
-        name,
-        feed_url: feedUrl || undefined,
-        ...(ingestMode ? { ingest_mode: ingestMode } : {}),
-      })
-      return redirect(routes.sources.index.href(), 303)
+    // Pausing keeps the source and its articles, and stops checking the feed.
+    async pause(context) {
+      return setActive(context, 0)
+    },
+    async resume(context) {
+      return setActive(context, 1)
     },
   },
 })
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function setActive(context: any, active: 0 | 1): Promise<Response> {
+  let denied = denyUnlessOwner(context.request)
+  if (denied) return denied
+  let db = context.get(databaseContext) as Database | undefined
+  if (!db) throw new Error('database missing from request context')
+  let id = Number(context.params.id)
+  if (!(await db.findOne(sources, { where: { id } }))) return new Response('Not Found', { status: 404 })
+  await db.query(sources).where({ id }).update({ active })
+  if (active) runUpdate()
+  return redirect(routes.sources.index.href(), 303)
+}

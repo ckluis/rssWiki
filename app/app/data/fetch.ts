@@ -8,8 +8,6 @@ const FETCH_TIMEOUT_MS = 15000
 const MAX_BYTES = 5_000_000
 const MAX_REDIRECTS = 5
 const UA = 'rssWiki/1.0 (+https://github.com/ckluis/rssWiki)'
-// Set to 1 to follow feeds on your own network.
-const ALLOW_PRIVATE = process.env.RSSWIKI_ALLOW_PRIVATE_HOSTS === '1'
 
 export function validateUrl(raw: string): { url: string } | { error: string } {
   let s = raw.trim().slice(0, 500)
@@ -57,7 +55,8 @@ export function isPublicIp(ip: string): boolean {
   return true
 }
 
-export async function hostIsPublic(hostname: string, allowPrivate = ALLOW_PRIVATE): Promise<boolean> {
+/** RSSWIKI_ALLOW_PRIVATE_HOSTS=1 lets it read feeds on your own network. */
+export async function hostIsPublic(hostname: string, allowPrivate = process.env.RSSWIKI_ALLOW_PRIVATE_HOSTS === '1'): Promise<boolean> {
   if (allowPrivate) return true
   try {
     let addrs = await lookup(hostname.replace(/^\[|\]$/g, ''), { all: true })
@@ -127,9 +126,9 @@ export async function fetchValidated(startUrl: string, opts: { allowPrivate?: bo
   return { ok: false, status, url, contentType: '', text: '' }
 }
 
-export async function fetchText(url: string, timeoutMs = 20000): Promise<{ ok: boolean; status: number; text: string }> {
-  let { ok, status, text } = await fetchValidated(url, { timeoutMs })
-  return { ok, status, text }
+export async function fetchText(url: string, timeoutMs = 20000): Promise<{ ok: boolean; status: number; url: string; text: string }> {
+  let { ok, status, url: finalUrl, text } = await fetchValidated(url, { timeoutMs })
+  return { ok, status, url: finalUrl, text }
 }
 
 /**

@@ -47,6 +47,30 @@ export function tagIdByNorm(norm: string): number | null | undefined {
   }
 }
 
+/** Multi-word names that few articles carry yet, among those on these articles. */
+export function newNames(articleIds: string[]): Array<{ tagId: number; label: string }> {
+  let db = rawHandle()
+  if (!db) return []
+  let out = new Map<number, string>()
+  let stmt = db.prepare(`select t.id as id, t.pref_label as label from article_tags x join tags t on t.id = x.tag_id
+    where x.article_id = ? and t.kind = 'other' and t.pref_label like '% %'
+      and (select count(*) from article_tags y where y.tag_id = t.id) <= 3`)
+  for (let id of articleIds) for (let r of stmt.all(id) as Array<{ id: number; label: string }>) out.set(Number(r.id), r.label)
+  return [...out].map(([tagId, label]) => ({ tagId, label }))
+}
+
+/** Articles whose text has this exact phrase but not the tag. */
+export function articlesMentioning(phrase: string, withoutTag: number, limit = 50): Array<{ id: string; text: string }> {
+  let db = rawHandle()
+  let words = phrase.match(/[\p{L}\p{N}]+/gu)
+  if (!db || !words) return []
+  return db
+    .prepare(`select a.id as id, a.headline || char(10) || ifnull(a.body_text, '') as text
+      from articles_fts f join articles a on a.rowid = f.rowid
+      where articles_fts match ? and not exists (select 1 from article_tags x where x.article_id = a.id and x.tag_id = ?) limit ?`)
+    .all(`"${words.join(' ')}"`, withoutTag, limit) as Array<{ id: string; text: string }>
+}
+
 // Latest activity per tag: MAX(published_at ?? fetched_at) over the tag's
 // articles, one GROUP BY. Drives roster recency sort (latest models first).
 // Null when no file-backed DB — callers sort by count instead. Never throws.
@@ -222,7 +246,7 @@ export function ftsArticleSearch(query: string, limit: number): FtsHit[] | null 
   try {
     let rows = db
       .prepare(
-        `select a.id as id, bm25(articles_fts) as rank
+        `select a.id as id, bm25(articles_fts, 8, 3, 1) as rank
          from articles_fts join articles a on a.rowid = articles_fts.rowid
          where articles_fts match ? order by rank limit ?`,
       )
@@ -391,7 +415,7 @@ export function freshArticlesRaw(
   if (!db) return null
   try {
     return db
-      .prepare('select id, headline, fetched_at, published_at from articles where fetched_at > ? order by fetched_at desc limit ?')
+      .prepare('select id, headline, fetched_at, published_at from articles where fetched_at > ? order by published_at desc limit ?')
       .all(sinceMs, limit) as Array<{ id: string; headline: string; fetched_at: number; published_at: number | null }>
   } catch {
     return null

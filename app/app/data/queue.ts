@@ -3,7 +3,7 @@ import type { Database } from 'remix/data-table'
 import { articles, ingestQueue, sources } from './schema.ts'
 import { refreshGraphCache } from './graph-cache.ts'
 import { fetchText, fetchViaReader } from './fetch.ts'
-import { deriveLinks, ingestPage, normalizeUrl } from './ingest.ts'
+import { connect, ingestPage, normalizeUrl } from './ingest.ts'
 import { isHttpUrl } from '../utils/html.ts'
 import type { Provider } from './ingest.ts'
 
@@ -38,7 +38,7 @@ export async function enqueueUrls(
   db: Database,
   sourceId: number,
   providerSlug: string,
-  items: Array<{ url: string; title: string }>,
+  items: Array<{ url: string; title: string; published?: number; text?: string }>,
 ): Promise<EnqueueStats> {
   let stats: EnqueueStats = { queued: 0, known: 0 }
   for (let item of items) {
@@ -60,6 +60,8 @@ export async function enqueueUrls(
       status: 'pending',
       attempts: 0,
       discovered_at: Date.now(),
+      published_at: item.published,
+      feed_text: item.text || undefined,
     })
     stats.queued++
   }
@@ -97,7 +99,9 @@ export async function listFailed(db: Database, limit: number): Promise<FailedIte
   })
 }
 
+const SHOW_EVERY_MS = 10_000
 const STALE_MS = 10 * 60_000
+const MIN_FEED_TEXT = 80
 
 export interface ProcessStats {
   done: number
@@ -106,11 +110,13 @@ export interface ProcessStats {
   errors: Array<{ url: string; error: string }>
 }
 
-// Drain the queue through the standard ingestPage path (fetch + extract +
-// entities + claims + images). One graph-cache refresh at the end.
+/**
+ * Reads queued pages one by one. Topics, links and counts are brought up to date
+ * every few seconds along the way, so a long first read shows its progress.
+ */
 export async function processQueue(db: Database, limit: number, includeFailed = false): Promise<ProcessStats> {
   let stats: ProcessStats = { done: 0, skipped: 0, failed: 0, errors: [] }
-  // A drain that died mid-item leaves its row 'processing'; hand it back.
+  // A run that died mid-item leaves its row 'processing'; hand it back.
   for (let r of (await db.findMany(ingestQueue, { where: { status: 'processing' } })) as Array<{ id: number; processed_at: number | null }>) {
     if ((r.processed_at ?? 0) < Date.now() - STALE_MS) await db.update(ingestQueue, r.id, { status: 'pending' })
   }
@@ -123,10 +129,17 @@ export async function processQueue(db: Database, limit: number, includeFailed = 
         .filter((r) => ((r as { attempts: number }).attempts ?? 0) < 3)
         .slice(0, limit)
   let jobs = rows.map((r) => {
-    let q = r as { id: number; url_canonical: string; title: string | null; source_id: number | null; provider_slug: string; attempts: number }
-    return { id: q.id, url: q.url_canonical, title: q.title, sourceId: q.source_id, providerSlug: q.provider_slug, attempts: q.attempts }
+    let q = r as { id: number; url_canonical: string; title: string | null; source_id: number | null; provider_slug: string; attempts: number; published_at: number | null; feed_text: string | null }
+    return { id: q.id, url: q.url_canonical, title: q.title, sourceId: q.source_id, providerSlug: q.provider_slug, attempts: q.attempts, published: q.published_at, feedText: q.feed_text }
   })
+  let shown = Date.now()
+  let show = async () => {
+    await connect(db, added.splice(0))
+    await refreshGraphCache(db)
+    shown = Date.now()
+  }
   for (let q of jobs) {
+    if (added.length > 0 && Date.now() - shown > SHOW_EVERY_MS) await show()
     if (await db.findOne(articles, { where: { url_canonical: q.url } })) {
       await db.update(ingestQueue, q.id, { status: 'skipped', processed_at: Date.now() })
       stats.skipped++
@@ -134,37 +147,27 @@ export async function processQueue(db: Database, limit: number, includeFailed = 
     }
     await db.update(ingestQueue, q.id, { status: 'processing', attempts: q.attempts + 1, processed_at: Date.now() })
     try {
-      // Pre-fetch here (not inside ingestPage) so the queue can tell
-      // bot-walled (retryable, reader fallback) from junk (terminal).
+      let { provider, sourceId } = await providerFor(db, q.sourceId, q.providerSlug)
+      let page = { url: q.url, title: q.title ?? undefined, published: q.published ?? undefined, skipGraphRefresh: true }
       let fetched = await fetchText(q.url, 15000)
-      let html: string | undefined
-      let readerText: string | undefined
-      if (!fetched.ok) {
-        if (fetched.status === 401 || fetched.status === 403 || fetched.status === 429) {
-          let via = await fetchViaReader(q.url)
-          if (via.ok) readerText = via.text
-          else {
-            await fail(db, q.id, q.url, `HTTP ${fetched.status} blocked (reader fallback failed)`, stats)
-            continue
-          }
-        } else {
-          await fail(db, q.id, q.url, `HTTP ${fetched.status || 'ERR'} fetch failed`, stats)
-          continue
-        }
-      } else {
-        html = fetched.text
+      let blocked = [401, 403, 429].includes(fetched.status)
+      let res = fetched.ok ? await ingestPage(db, provider, sourceId, { ...page, html: fetched.text }) : null
+      if (!res && blocked) {
+        let via = await fetchViaReader(q.url)
+        if (via.ok) res = await ingestPage(db, provider, sourceId, { ...page, bodyText: via.text })
       }
-      let provider = await providerFor(db, q.sourceId, q.providerSlug)
-      let res = await ingestPage(db, provider.provider, provider.sourceId, {
-        url: q.url,
-        title: q.title ?? undefined,
-        html,
-        bodyText: readerText,
-        skipGraphRefresh: true,
-      })
+      // Blocked or script-only pages (YouTube, Reddit): the feed's own text is
+      // better than nothing.
+      if (!res && (fetched.ok || blocked) && (q.feedText?.length ?? 0) >= MIN_FEED_TEXT) {
+        res = await ingestPage(db, provider, sourceId, { ...page, bodyText: q.feedText! })
+      }
+      if (!res && !fetched.ok) {
+        await fail(db, q.id, q.url, fetched.status ? `The page answered HTTP ${fetched.status}` : 'The page could not be reached', stats)
+        continue
+      }
       if (!res) {
         // Fetched fine but gated as junk/empty — terminal, never retry.
-        await db.update(ingestQueue, q.id, { status: 'skipped', last_error: 'junk/empty gate', processed_at: Date.now() })
+        await db.update(ingestQueue, q.id, { status: 'skipped', last_error: 'No readable text on the page', processed_at: Date.now() })
         stats.skipped++
         continue
       }
@@ -176,8 +179,7 @@ export async function processQueue(db: Database, limit: number, includeFailed = 
       await fail(db, q.id, q.url, message, stats)
     }
   }
-  if (added.length > 0) await deriveLinks(db, added, { skipGraphRefresh: true })
-  await refreshGraphCache(db)
+  await show()
   return stats
 }
 

@@ -9,6 +9,7 @@ import type { Database } from 'remix/data-table'
 
 import { extractReadable } from '../utils/derive.ts'
 import { fetchValidated, validateUrl } from './fetch.ts'
+import { feedLinksFromHtml } from './discover.ts'
 import { ensureSource, parseFeed, stripHtml } from './ingest.ts'
 import { sources, sourceSuggestions } from './schema.ts'
 
@@ -39,8 +40,8 @@ export async function evaluateSource(rawUrl: string, opts: { allowPrivate?: bool
   // The submitted URL itself may be the feed.
   let candidates = [first]
   if (!/xml|rss|atom|feed/i.test(first.contentType) && !/<(rss|feed)[\s>]/i.test(first.text.slice(0, 2000))) {
-    for (let p of FEED_PATHS) {
-      let probe = await fetchValidated(new URL(p, first.url).toString(), opts)
+    for (let link of [...feedLinksFromHtml(first.text, first.url), ...FEED_PATHS.map((p) => new URL(p, first.url).toString())]) {
+      let probe = await fetchValidated(link, opts)
       if (probe.ok && (/<(rss|feed)[\s>]/i.test(probe.text.slice(0, 2000)) || /xml|rss|atom/i.test(probe.contentType))) {
         candidates.push(probe)
         break
@@ -92,14 +93,8 @@ export async function evaluateAndEnact(db: Database, suggestionId: number): Prom
   }
   // Duplicate guard at enact time (a sibling approval may have won the race).
   let existing = (await db.findMany(sources, {})) as Array<{ id: number; homepage: string; feed_url: string | null }>
-  let host = new URL(verdict.homepage).hostname.replace(/^www\./, '')
-  let dupe = existing.find((e) => {
-    try {
-      return new URL(e.homepage).hostname.replace(/^www\./, '') === host
-    } catch {
-      return false
-    }
-  })
+  // One site can have several feeds, so only the same feed (or a feedless site) counts.
+  let dupe = existing.find((e) => (verdict.feedUrl ? e.feed_url === verdict.feedUrl : e.homepage === verdict.homepage))
   if (dupe) {
     await db
       .query(sourceSuggestions)
@@ -109,7 +104,7 @@ export async function evaluateAndEnact(db: Database, suggestionId: number): Prom
   }
   let sourceId = await ensureSource(db, {
     slug: `suggested-${suggestionId}`,
-    name: row.name || verdict.name || host,
+    name: row.name || verdict.name || new URL(verdict.homepage).hostname,
     homepage: verdict.homepage,
     feedUrl: verdict.feedUrl ?? undefined,
     mode: verdict.mode,

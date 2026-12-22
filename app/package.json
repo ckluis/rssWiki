@@ -7,7 +7,9 @@
     "dev": "NODE_ENV=development node --env-file-if-exists=.env --watch --import remix/node-tsx server.ts",
     "hmr": "NODE_ENV=development node --env-file-if-exists=.env hmr.ts",
     "start": "NODE_ENV=production node --env-file-if-exists=.env --import remix/node-tsx server.ts",
+    "update": "node --env-file-if-exists=.env --import remix/node-tsx app/scripts/update.ts",
     "test": "RSSWIKI_DB=\":memory:\" NODE_ENV=test node --import remix/node-tsx run-tests.ts \"app/**/*.test.ts\"",
+    "rederive": "node --env-file-if-exists=.env --import remix/node-tsx app/scripts/rederive-entities.ts",
     "build:site": "node --import remix/node-tsx app/scripts/build-site.ts",
     "typecheck": "tsc --noEmit",
     "mcp": "node --env-file-if-exists=.env --import remix/node-tsx app/mcp/server.ts"

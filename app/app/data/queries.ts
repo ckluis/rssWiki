@@ -24,25 +24,8 @@ import { domainData } from '../domain/data.ts'
 import type { TagRow } from '../domain/types.ts'
 import { bucketHistogram, composeBrief, rankTopicalClaims, topVoices, versionCompare, versionTimeline } from '../utils/topicDepth.ts'
 
-export interface NewSource {
-  name: string
-  homepage: string
-  feedUrl?: string
-  ingestMode: 'page' | 'site' | 'feeds'
-}
-
 export async function listSources(db: Database) {
   return db.findMany(sources, { orderBy: ['id', 'desc'] })
-}
-
-export async function createSource(db: Database, input: NewSource) {
-  return db.create(sources, {
-    name: input.name,
-    homepage: input.homepage,
-    feed_url: input.feedUrl ?? undefined,
-    ingest_mode: input.ingestMode,
-    created_at: Date.now(),
-  })
 }
 
 export interface NewArticleSeed {

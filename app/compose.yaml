@@ -1,0 +1,48 @@
+# docker compose up -d
+# Needs RSSWIKI_OWNER_TOKEN in .env (openssl rand -hex 32). The wiki is then at
+# http://localhost:44199; unlock editing at /owner with that token.
+name: rsswiki
+
+services:
+  wiki:
+    build:
+      context: .
+      args:
+        RSSWIKI_DOMAIN: ${RSSWIKI_DOMAIN:-starter}
+    image: rsswiki:latest
+    init: true
+    restart: unless-stopped
+    ports:
+      # This computer only. Put a proxy with HTTPS in front to share it.
+      - 127.0.0.1:44199:44199
+    environment:
+      RSSWIKI_OWNER_TOKEN: ${RSSWIKI_OWNER_TOKEN:?put RSSWIKI_OWNER_TOKEN in .env}
+      RSSWIKI_UPDATE_MINUTES: ${RSSWIKI_UPDATE_MINUTES:-60}
+      RSSWIKI_READER_FALLBACK: ${RSSWIKI_READER_FALLBACK:-}
+      RSSWIKI_ALLOW_PRIVATE_HOSTS: ${RSSWIKI_ALLOW_PRIVATE_HOSTS:-}
+    volumes:
+      - data:/data
+
+  # For agents on other machines: docker compose --profile mcp up -d
+  mcp:
+    profiles: [mcp]
+    image: rsswiki:latest
+    init: true
+    restart: unless-stopped
+    depends_on:
+      wiki:
+        condition: service_healthy
+    command: [node, --import, remix/node-tsx, app/mcp/server.ts]
+    healthcheck:
+      disable: true
+    ports:
+      - 127.0.0.1:44200:44200
+    environment:
+      MCP_TRANSPORT: http
+      MCP_PORT: 44200
+      MCP_TOKEN: ${MCP_TOKEN:-}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

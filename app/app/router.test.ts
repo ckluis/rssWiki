@@ -1,6 +1,8 @@
 import * as assert from 'remix/assert'
 import { describe, it } from 'remix/test'
 
+import { db } from './data/db.ts'
+import { ensureSource } from './data/ingest.ts'
 import { router } from './router.ts'
 import { routes } from './routes.ts'
 
@@ -18,24 +20,19 @@ describe('rssWiki routes', () => {
     assert.match(html, /rssWiki/)
   })
 
-  it('creates a source then lists it', async () => {
-    let form = new FormData()
-    form.set('name', 'Test Feed')
-    form.set('homepage', 'https://example.com')
-    form.set('ingestMode', 'feeds')
-    let created = await router.fetch(req(routes.sources.create.href(), { method: 'POST', body: form }))
-    assert.equal(created.status, 303)
-
-    let listed = await router.fetch(req(routes.sources.index.href()))
-    assert.equal(listed.status, 200)
-    assert.match(await listed.text(), /Test Feed/)
+  it('lists, pauses and resumes a source', async () => {
+    let id = await ensureSource(db, { slug: 't', name: 'Test Feed', homepage: 'https://example.com', feedUrl: 'https://example.com/feed', mode: 'feeds' })
+    let list = async () => (await router.fetch(req(routes.sources.index.href()))).text()
+    assert.match(await list(), /Test Feed/)
+    assert.equal((await router.fetch(req(routes.sources.pause.href({ id: String(id) }), { method: 'POST' }))).status, 303)
+    assert.match(await list(), /paused/)
+    assert.equal((await router.fetch(req(routes.sources.resume.href({ id: String(id) }), { method: 'POST' }))).status, 303)
+    assert.equal((await list()).includes('paused'), false)
   })
 
-  it('rejects bad ingest mode with 400', async () => {
+  it('refuses to add an address that is not public', async () => {
     let form = new FormData()
-    form.set('name', 'Bad')
-    form.set('homepage', 'https://example.com')
-    form.set('ingestMode', 'everything')
+    form.set('url', 'ftp://example.com')
     let res = await router.fetch(req(routes.sources.create.href(), { method: 'POST', body: form }))
     assert.equal(res.status, 400)
   })

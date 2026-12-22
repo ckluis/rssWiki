@@ -25,7 +25,7 @@ export const domain: Domain = {
     },
     nav: [],
   },
-  // Feeds polled every hour. You can also add sources in the app.
+  // Feeds to follow. You can also add sources in the app.
   // { slug: 'example', name: 'Example Blog', homepage: 'https://example.com', feedUrl: 'https://example.com/feed.xml', mode: 'feeds' }
   feeds: [],
   socialFeeds: [],
